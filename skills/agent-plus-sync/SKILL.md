@@ -1,114 +1,79 @@
 ---
 name: agent-plus-sync
-description: Audit and safely synchronize an installed Agent+ project against an exact official release without overwriting project-owned state.
+description: Check or update Agent+ and shared guides for one project or a named set of workspaces against a reviewed official release. Preserve local rules, adaptations and holds.
 ---
 
 # Agent+ Sync
 
 ## Trigger
 
-Use when the user asks whether Agent+ is current, requests an Agent+ calibration check, or wants to
-update an existing Agent+ project from an official release.
+Use this procedure when someone asks whether projects are current, requests a calibration check, or asks to bring named workspaces in line with a reviewed release and shared guides. A natural-language request selects the procedure.
 
 ## Purpose
 
-Audit first. Synchronize only after explicit authorization. Use the canonical transactional
-lifecycle instead of copying control files by hand.
-
-For an existing project that has no Agent+ manifest, use the separate exact-byte admission route:
-`scripts/agent-plus adopt --target "/absolute/path/to/project" --profile research|product|scouting`.
-Adoption is not synchronization. It writes `.agent-plus/legacy-adoption.json` only after all
-managed bytes match the current canonical source and never overwrites project-owned state.
+Bring the selected workspaces through their own update routes, preserving local decisions and reporting each result.
 
 ## Required inputs
 
-- The target project root. Use the current Git root only when it is unambiguous.
-- An exact official Agent+ release tag or a clean checkout at that tag.
-- The requested mode: `audit`, `sync`, or `verify`. Default to read-only `audit`.
+1. Use an explicit project root directly. If the request clearly refers to the current project, use its unambiguous root. Neither route needs a registry. For an alias or established group that needs the private address book, run `scripts/agent-plus projects` in its owning workspace. For a requested core group, use its registered core roots and their declared nested installations. For an explicit subset, include only the selected roots. Deduplicate roots and read each target's instructions, adapter and current handoff opening for its route and active holds.
+2. Use audit mode for a check, sync mode for a request to apply updates, and verify mode to check an existing result. Authorization for compatible updates covers the selected targets and requested release selection. Resolve any ambiguous target or material choice before changing it.
+3. For managed work, bind one exact tag and commit from the official repository at `https://github.com/traftonobrien/agent-plus`. An explicit tag or “current reviewed stable release” is sufficient. For the latter, check the published stable release and its matching review/publication evidence. If the evidence cannot identify the reviewed release requested, report that gap. Confirm the checkout's source, peeled tag commit, HEAD, clean tree and VERSION before mutation. Use the clean release's lifecycle commands for all ordinary managed targets. Keep the private registry in its owning workspace.
+4. Before changes, summarize each target's route, installed declaration, selected release, relevant differences, intended changed files and preserved controls. The update request supplies authority for compatible routine steps. Ask only for an unresolved choice or missing authority.
 
 ## Allowed actions
 
-### Audit
+### Audit each target
 
-1. Read the target's `.agent-plus/install-manifest.json`, `.agent-plus/PROFILE.md`, and
-   `.agent-plus/PROJECT.md` when present.
-2. If the manifest is absent and the target declares `.agent-plus/legacy-adoption.json`, validate
-   that declaration and the fixed required `.agent-plus/project-startup-check.sh` seam. A malformed
-   or partial declaration is `BLOCK`; do not infer adoption from directory names.
-3. Confirm that the manifest names `https://github.com/traftonobrien/agent-plus` as its source.
-4. Resolve an exact stable Agent+ tag. Do not use an untagged branch or dirty checkout as release
-   authority.
-5. From that release checkout, run:
+| Route | What to check |
+| --- | --- |
+| Held | Record the held action and its local basis. Defer that action. Inspect permitted instructions and guide links separately. |
+| Shared guides only | Follow the local instruction chain to the relevant shared guides. Fix an authorized missing pointer at its local owner. Keep this route free of managed installation, adoption and version status. |
+| Ordinary managed | Read the install manifest, profile and project adapter. Verify the manifest names the official source. With a `.agent-plus/legacy-adoption.json` declaration, require a valid manifest and the fixed executable `.agent-plus/project-startup-check.sh`. A partial declaration or unexplained missing manifest blocks the claimed managed route. |
+| Locally adapted | Identify the official base tag and commit, the local distribution and its declaration. Compare old base, local changes and selected upstream. Map each affected control to keep, merge or replace. Rehearse the resulting adaptation on a disposable copy and run its local checks before any authorized activation. Report the adapted identity and assessed upstream compatibility separately. |
 
-   ```sh
-   scripts/agent-plus status --target "/absolute/path/to/project"
-   scripts/agent-plus doctor --target "/absolute/path/to/project"
-   ```
+During audit and verification, read the installed profile and the project-owned adapter for the requested use. Compare the local rules, evaluation checks and readiness evidence with the requirements for the intended work. Report each missing or placeholder rule, evidence gap and the specific action that would resolve it. When a requirement applies only to future work, identify that boundary. A target can be `CURRENT` and pass structural doctor while its adapter still contains template instructions. Record the calibration gap separately. Run only checks authorized for this task.
 
-6. Classify the result as `CURRENT`, `UPDATE_AVAILABLE`, `LOCAL_DRIFT`, `PENDING_RECOVERY`, or
-   `BLOCK`. Treat `INSTALLED_NEWER` as `BLOCK` and select the installed release or a newer one.
-7. Report installed version, available version, profile, source tag, and the exact next command.
+Use each project's startup owner. `scripts/agent-plus context NAME` specifically invokes `scripts/ai-context.sh` under the registered root. Projects with another route use their declared command.
 
-### Sync
+For an ordinary managed target, inspect the command and target hook semantics. Start with status from the pinned release:
 
-1. Require explicit owner authorization that names the target and exact release tag.
-2. Stop if the audit found a newer installed release, local drift, a pending transaction, an
-   invalid manifest, an untrusted source, or a dirty release checkout.
-3. Before mutation, hash the project-owned control files that exist:
-   `.agent-plus/PROJECT.md`, `.claude-memory.md`, `.planning/STATE.md`, and
-   `.agent-plus/engineering-boundaries.json`.
-4. Run one authorized transaction from the exact release checkout:
+```sh
+scripts/agent-plus status --target "/absolute/path/to/project"
+```
+
+For `CURRENT` or `UPDATE_AVAILABLE`, run the authorized structural check separately. For drift, a pending transaction or a status error, stop the affected target before executing its validation code.
+
+```sh
+scripts/agent-plus doctor --target "/absolute/path/to/project"
+```
+
+Status may take a lock. Structural doctor executes target validation scripts, and adopted doctor runs its fixed startup hook even without `--readiness`. Use readiness or startup within the target's authority. If the audit requires zero writes or prohibits execution, inspect files or use an authorized disposable copy and qualify the result. A check on a copy proves only that copy's behavior.
+
+The status command exits 0 for `AGENT_PLUS_CURRENT` and 3 for `UPDATE_AVAILABLE`. Interpret the status text with its exit code before choosing the next action. Report `CURRENT`, `UPDATE_AVAILABLE`, `LOCAL_DRIFT`, `PENDING_RECOVERY` or the specific `BLOCK`. An `INSTALLED_NEWER` result blocks a downgrade. A shared-guide check or a local adaptation never earns official `CURRENT` from its version label. Verify managed file identities against the intended source.
+
+### Apply an authorized update
+
+1. Stop the affected target on drift, a collision, a pending transaction, an invalid manifest, a newer installed release, an untrusted source or a failed required check. Keep owner changes intact. An unmanaged project's admission uses the separate exact-byte `adopt` procedure only when adoption itself is requested.
+2. For an eligible ordinary target with an available update, capture the hashes of existing project-owned controls, including `.agent-plus/PROJECT.md`, `.claude-memory.md`, `.planning/STATE.md` and `.agent-plus/engineering-boundaries.json`. Run one authorized transaction from the pinned release:
 
    ```sh
    scripts/agent-plus upgrade --target "/absolute/path/to/project"
    ```
 
-5. If the command fails, stop. The authorization is spent. Report the error. If a durable journal
-   exists, report it and the exact `recover --target` command. Do not recover, retry, copy files, or
-   fall back in the same chain.
-6. If the command succeeds, continue directly to verification.
-
-### Verify
-
-1. Run `status` and `doctor` from the same exact release checkout.
-2. Require `AGENT_PLUS_CURRENT` at the requested version and no pending transaction.
-3. Recheck the hashes captured before sync. Project-owned controls must be unchanged.
-4. Read the project profile and local project rules. Report calibration gaps without editing them.
-5. Record the installed version, release tag or commit, commands, results, preserved hashes, limits,
-   and one next action in project-local state.
-
-Doctor distinguishes structural checks from explicit `--readiness` execution. Select readiness
-only when the target startup hook is authorized. CURRENT also requires matching managed source hashes.
-
-## Required outputs
-
-- Mode and target root.
-- Installed and available Agent+ versions.
-- Exact release tag or commit used as authority.
-- Status classification and doctor result.
-- Local drift, pending recovery, or calibration findings.
-- Mutation receipt and preservation checks when sync was authorized.
-- Exact next action or typed `BLOCK`.
+3. If upgrade fails, stop that transaction and report its error. If a durable journal exists, include its path and the precise `scripts/agent-plus recover --target` command. A failed attempt grants no retry, fallback or same-chain recovery. Each target has a separate transaction. Continue independent targets only within the governing request and stop rules.
 
 ## Acceptance checks
 
-- Release authority is an exact official tag from the canonical repository.
-- Audit occurs before any mutation.
-- Sync has explicit target-and-version authorization.
-- The canonical lifecycle command performs the update.
-- Project-owned controls remain byte-identical.
-- Post-sync status is `AGENT_PLUS_CURRENT`, and doctor passes.
-- No fallback or same-chain recovery follows an error.
+After a successful ordinary upgrade, require `AGENT_PLUS_CURRENT` from the same release, passing doctor and no pending transaction. Verify the captured owner files before any separately authorized adapter or handoff edit. Review the adapter's meaning against changed controls and run the affected workflow check. Report any remaining profile or adapter calibration gaps with their affected use and next action. For an adapted distribution, verify against its own source and report its local identity. For guide-only work, verify the actual link and section.
+
+## Required outputs
+
+Report one row per selected workspace, grouping explicitly selected nested installations under their parent. Include guide linkage, installed and selected identities, checks run, preserved owner files, conflicts, deferred work and unverified behavior. For an audit or verification, include the actionable calibration findings and the evidence actually inspected.
 
 ## Handoff requirements
 
-Record current state, completed checks, blocker, next action, installed version, release authority,
-and exact restart command. Keep consumer-project state in the consumer project.
+Record material state changes, limits and any remaining action in the existing project handoff. Include the restart command when work remains. Active chats must reread changed sections before using them. An observed file change alone cannot establish that another session loaded it.
 
 ## Explicit limits
 
-- This skill does not treat `main`, an untagged commit, or a dirty checkout as release authority.
-- It does not overwrite local drift or project-owned memory, plans, evidence, data, or ledgers.
-- It does not authorize Git changes, release publication, scientific work, modeling, or promotion.
-- It does not copy consumer-project state back into canonical Agent+.
-- It does not claim calibration for surfaces that were not checked.
+The procedure orchestrates existing commands. Neither a combined transaction nor a batch upgrade command exists. Release publication, scientific work, model execution and deployment retain their separate authorization.

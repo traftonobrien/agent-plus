@@ -67,6 +67,14 @@ Project instructions, memory, planning state, evidence, data, and mutable ledger
 consumer project seam. They are not Agent+ managed files. Project-specific rules live in
 `.agent-plus/PROJECT.md`. This separation lets Agent+ evolve without replacing scientific state.
 
+The [sync procedure](../skills/agent-plus-sync/SKILL.md) handles a named set through the existing
+per-target commands. Use explicit project roots directly. For aliases or groups that need lookup,
+resolve addresses from the controller's private registry. Use a separate clean checkout of the selected official tag and commit for lifecycle checks. Each target owns its
+holds, guide links, local adapter and startup route. A guide-only workspace needs a link check.
+An adapted installation needs a local comparison and rehearsal. Only an ordinary installation with
+matching managed identities can claim the official release is current. Each upgrade has its own
+transaction and result.
+
 Skills provide bounded procedures after installation. They do not replace the repository,
 installation manifest, project controls, or verification commands.
 

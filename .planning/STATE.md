@@ -1,11 +1,13 @@
 # Public Example State
 
-Updated: 2026-11-19
+Updated: 2026-11-30
 
 ## Engineering candidate
 
-v0.5.1 contains two compatible repairs on published v0.5.0. The release-candidate configuration and
-manifest define exact scope. See docs/releases/0.5.1.md for changes and limits.
+The v0.5.2 patch candidate updates the sync procedure and the shared work protocol on published
+v0.5.1. It also includes accepted lifecycle, diagnostics, smoke-evidence and workspace-routing
+repairs and regressions. The [candidate configuration](../.agent-plus/release-candidate.json) points to the exact
+scope manifest. Publication and consumer updates retain their separate authorization.
 
 ## Public research phase
 

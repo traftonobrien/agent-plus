@@ -63,6 +63,10 @@ def no_duplicates(pairs):
 
 agent = root / ".agent-plus"
 manifest_path = agent / "install-manifest.json"
+for name in ("upgrade-transaction.json", "upgrade-transaction.pending"):
+    marker = agent / name
+    if marker.exists() or marker.is_symlink():
+        raise SystemExit("Pending Agent+ transaction; run recover --target")
 if agent.is_symlink() or not agent.is_dir():
     raise SystemExit("Agent+ directory is missing or unsafe")
 if manifest_path.is_symlink() or not manifest_path.is_file():
@@ -117,9 +121,7 @@ for relative, expected in managed.items():
                 raise SystemExit(f"Unsafe or missing managed file: {relative}")
         if not stat.S_ISREG(details.st_mode):
             raise SystemExit(f"Unsafe or missing managed file: {relative}")
-        if relative in required_executables and not details.st_mode & (
-            stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
-        ):
+        if relative in required_executables and not os.access(path, os.X_OK, effective_ids=True):
             raise SystemExit(f"Managed command is not executable: {relative}")
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError as exc:
@@ -208,7 +210,7 @@ try:
     details = os.fstat(hook_fd)
     if not stat.S_ISREG(details.st_mode):
         raise SystemExit("Project startup check must be a regular file")
-    if not details.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+    if not os.access(hook, os.X_OK, effective_ids=True) or not os.path.samestat(details, hook.lstat()):
         raise SystemExit("Project startup check must be executable")
     try:
         result = subprocess.run(
@@ -260,7 +262,12 @@ TARGET_DIR=$(cd "$TARGET_DIR" && pwd)
 # Keep this route strict: the declaration, manifest, managed regular files, and
 # required fixed startup seam must all be valid before doctor can pass.
 if [ -e "$TARGET_DIR/.agent-plus/legacy-adoption.json" ] || [ -L "$TARGET_DIR/.agent-plus/legacy-adoption.json" ]; then
-  agent_plus_check_legacy_adoption "$TARGET_DIR"
+  if [ "$READINESS" = true ]; then
+    agent_plus_check_manifest "$TARGET_DIR"
+    "$TARGET_DIR/scripts/ai-context.sh" >/dev/null
+  else
+    agent_plus_check_legacy_adoption "$TARGET_DIR"
+  fi
   printf 'Agent+ doctor: PASS (%s) [legacy-adopted]\n' "$TARGET_DIR"
   exit 0
 fi
@@ -277,7 +284,7 @@ if hook.exists() or hook.is_symlink():
     details = hook.lstat()
     if stat.S_ISLNK(details.st_mode) or not stat.S_ISREG(details.st_mode):
         raise SystemExit("Project startup check must be a regular file")
-    if not details.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+    if not os.access(hook, os.X_OK, effective_ids=True) or not os.path.samestat(details, hook.lstat()):
         raise SystemExit("Project startup check must be executable")
 PY
 
@@ -287,10 +294,34 @@ done
 
 python3 "$TARGET_DIR/scripts/anti_loop_guard.py" \
   --ledger "$TARGET_DIR/.agent-plus/engineering-boundaries.json" \
-  --packet "$TARGET_DIR/.agent-plus/engineering-closure-example.json" >/dev/null
-python3 "$TARGET_DIR/scripts/interface_consumer_guard.py" \
-  --root "$TARGET_DIR" \
-  --receipt "$TARGET_DIR/.agent-plus/interface-consumer-closure-example.json" >/dev/null
+  --packet "$TARGET_DIR/.agent-plus/engineering-closure-example.json" >/dev/null 2>&1 || {
+  printf '%s\n' 'Invalid engineering closure example or engineering boundary ledger.' >&2
+  exit 1
+}
+# This example has two source inputs. Give the real guard only that example's tree.
+TARGET_DIR="$TARGET_DIR" python3 - <<'PY'
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+root = Path(os.environ["TARGET_DIR"])
+with tempfile.TemporaryDirectory() as temporary:
+    example = Path(temporary)
+    for relative in ("scripts/interface_consumer_guard.py", "tests/test_interface_consumer_guard.py"):
+        path = example / relative
+        path.parent.mkdir()
+        shutil.copyfile(root / relative, path)
+    result = subprocess.run(
+        [sys.executable, str(example / "scripts/interface_consumer_guard.py"), "--root", str(example),
+         "--receipt", str(root / ".agent-plus/interface-consumer-closure-example.json")],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    if result.returncode:
+        raise SystemExit("Invalid interface-consumer closure example")
+PY
 
 grep -qE '^Updated: [0-9]{4}-[0-9]{2}-[0-9]{2}$' "$TARGET_DIR/.claude-memory.md" || {
   printf '%s\n' 'Hot memory must contain an ISO Updated date.' >&2
@@ -305,29 +336,30 @@ grep -q '^claim_ceiling:' "$TARGET_DIR/.agent-plus/project.yaml" || {
   exit 1
 }
 
-if find "$TARGET_DIR" \
-  -path "$TARGET_DIR/.git" -prune -o \
-  -path "$TARGET_DIR/node_modules" -prune -o \
-  -path "$TARGET_DIR/.venv" -prune -o \
-  -type f \( -name '*.md' -o -name '*.sh' -o -name '*.yml' -o -name '*.yaml' \) -print0 \
-  | xargs -0 grep -n -E '/[U]sers/|/[L]ibrary/Application Support/|sk-[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}'; then
-  printf '%s\n' 'Safety scan failed: remove a local path or apparent credential.' >&2
-  exit 1
-fi
-
 TARGET_DIR="$TARGET_DIR" python3 - <<'PY'
+import json
+import os
+import re
 from pathlib import Path
-import os, re
-root = Path(os.environ['TARGET_DIR'])
-for path in root.rglob('*.md'):
-    if any(part in {'.git', 'node_modules', '.venv'} for part in path.parts):
-        continue
-    for raw in re.findall(r'\]\(([^)]+)\)', path.read_text()):
-        target = raw.split('#', 1)[0].strip('<>')
-        if target and '://' not in target and not target.startswith('mailto:'):
-            if not (path.parent / target).resolve().exists():
-                raise SystemExit(f'Broken local link: {path.relative_to(root)} -> {raw}')
-print('Internal Markdown links: PASS')
+
+root = Path(os.environ["TARGET_DIR"])
+managed = json.loads((root / ".agent-plus/install-manifest.json").read_text())["managed_files"]
+sensitive = re.compile(r"/[U]sers/|/[L]ibrary/Application Support/|sk-[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}")
+for relative in sorted(managed):
+    path = root / relative
+    try:
+        content = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise SystemExit(f"Cannot read managed control: {relative}")
+    if sensitive.search(content):
+        raise SystemExit(f"Safety scan failed in {relative}: [REDACTED]")
+    if path.suffix == ".md":
+        for raw in re.findall(r'\]\(([^)]+)\)', content):
+            target = raw.split('#', 1)[0].strip('<>')
+            if target and '://' not in target and not target.startswith('mailto:'):
+                if not (path.parent / target).exists():
+                    raise SystemExit(f"Broken local link in {relative}: [REDACTED]")
+print("Internal Markdown links: PASS")
 PY
 
 if [ "$READINESS" = true ]; then

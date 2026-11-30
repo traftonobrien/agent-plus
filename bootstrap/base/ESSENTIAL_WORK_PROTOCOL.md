@@ -82,6 +82,9 @@ duplicated calculation. Repair that source or simplify its interface, then check
 Prefer one correct implementation over repeated local exceptions. Keep genuinely different methods
 and independent reference implementations separate. Do not expand a local fix into unrelated cleanup.
 Check that the focused regression detects the old behavior and accepts the correction when practical.
+When the contract implies a property, vary the relevant inputs against the real implementation.
+Define the valid inputs and any numerical tolerance. Preserve a small counterexample in the normal
+test route and confirm a representative broken version fails the check.
 If the cause is already fixed, reuse that fix and its evidence instead of adding another repair.
 Record the correction, owning artifact and check in the existing restart record only when material.
 Task-specific observations stay there. This is not a mandatory retrospective after every edit.

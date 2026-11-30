@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import fcntl
 import hashlib
 import json
 import os
@@ -244,38 +245,47 @@ def record_smoke(packet: dict[str, Any], root: Path, command: list[str]) -> None
         raise InterfaceConsumerGuardBlocked(
             "explicit smoke command must match the contract"
         )
-    before = _snapshot_inputs(packet, root)
-    result = subprocess.run(
-        command, cwd=root, capture_output=True, timeout=60, check=False
-    )
-    if result.returncode != 0 or before != _snapshot_inputs(packet, root):
-        raise InterfaceConsumerGuardBlocked("smoke failed or changed its input files")
+    smoke = packet["real_shape_smoke"]
+    if type(smoke.get("required")) is not bool or smoke != {"required": smoke["required"], "status": "PASS", "command": shlex.join(command), "evidence": SMOKE_PATH}:
+        raise InterfaceConsumerGuardBlocked("invalid operational smoke contract")
     directory = root / ".agent-plus"
-    if directory.is_symlink():
-        raise InterfaceConsumerGuardBlocked("unsafe smoke directory")
     directory.mkdir(exist_ok=True)
-    output = result.stdout + result.stderr
-    evidence = {
-        "schema_version": "agent-plus-interface-smoke/v1",
-        "command": shlex.join(command),
-        "exit_code": result.returncode,
-        "inputs": before,
-        "output_sha256": hashlib.sha256(output).hexdigest(),
-    }
-    for relative, data in (
-        (SMOKE_LOG, output),
-        (SMOKE_PATH, json.dumps(evidence, sort_keys=True).encode()),
-    ):
-        fd, temporary = tempfile.mkstemp(dir=directory)
-        try:
-            with os.fdopen(fd, "wb") as dest:
-                dest.write(data)
-                dest.flush()
-                os.fsync(dest.fileno())
-            os.replace(temporary, root / relative)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(directory_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        before = _snapshot_inputs(packet, root)
+        (root / SMOKE_PATH).unlink(missing_ok=True)
+        os.fsync(directory_fd)
+        result = subprocess.run(
+            command, cwd=root, capture_output=True, timeout=60, check=False
+        )
+        if result.returncode != 0 or before != _snapshot_inputs(packet, root):
+            raise InterfaceConsumerGuardBlocked("smoke failed or changed its input files")
+        output = result.stdout + result.stderr
+        evidence = {
+            "schema_version": "agent-plus-interface-smoke/v1",
+            "command": shlex.join(command),
+            "exit_code": result.returncode,
+            "inputs": before,
+            "output_sha256": hashlib.sha256(output).hexdigest(),
+        }
+        for relative, data in (
+            (SMOKE_LOG, output),
+            (SMOKE_PATH, json.dumps(evidence, sort_keys=True).encode()),
+        ):
+            fd, temporary = tempfile.mkstemp(dir=directory)
+            try:
+                with os.fdopen(fd, "wb") as dest:
+                    dest.write(data)
+                    dest.flush()
+                    os.fsync(dest.fileno())
+                os.replace(temporary, root / relative)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
 
 
 def validate_receipt(raw: object, *, root: Path) -> None:

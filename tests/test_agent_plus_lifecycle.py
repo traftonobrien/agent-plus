@@ -80,7 +80,7 @@ class AgentPlusLifecycleTests(unittest.TestCase):
     def test_registry_commands_reject_bad_entries_and_unknown_projects(self) -> None:
         cases = (
             (("projects",), {"fixture": None}, "Invalid local project entry"),
-            (("context", "fixture"), {"fixture": {"root": 7}}, "Unknown local project"),
+            (("context", "fixture"), {"fixture": {"root": 7}}, "Invalid local project entry"),
             (("context", "fixture"), {}, "Unknown local project"),
         )
         for arguments, entries, error in cases:
@@ -89,6 +89,68 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                 result = self.run_command(*arguments, expected=1, command=command)
                 self.assertIn(f"AGENT_PLUS_ERROR {error}", result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
+
+    def test_registry_retired_root_keeps_healthy_alias_usable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            good = base / "Good"
+            (good / "scripts").mkdir(parents=True)
+            startup = good / "scripts/ai-context.sh"
+            startup.write_text("#!/bin/sh\necho workspace-ok\n")
+            startup.chmod(0o755)
+            retired = base / "retired/Project"
+            retired.mkdir(parents=True)
+            entries = {"active": {"root": str(good)}, "retired": {"root": str(retired)}}
+            command = self.registry_command(base, entries)
+            expected = [f"active\tconsumer\t{good}", f"retired\tconsumer\t{retired}"]
+
+            for state in ("registered", "missing leaf", "missing ancestor", "non-directory ancestor"):
+                if state == "missing leaf":
+                    retired.rmdir()
+                elif state == "missing ancestor":
+                    retired.parent.rmdir()
+                elif state == "non-directory ancestor":
+                    retired.parent.write_text("Owner placeholder")
+                with self.subTest(state=state, route="projects"):
+                    listing = self.run_command("projects", command=command)
+                    self.assertEqual(listing.stdout.splitlines(), expected)
+                with self.subTest(state=state, route="context active"):
+                    context = self.run_command("context", "active", command=command)
+                    self.assertEqual(context.stdout.strip(), "workspace-ok")
+            self.assertEqual(retired.parent.read_text(), "Owner placeholder")
+
+    def test_registry_rejects_denied_lookup_and_symlink_loop(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            good = base / "Good"
+            (good / "scripts").mkdir(parents=True)
+            startup = good / "scripts/ai-context.sh"
+            startup.write_text("#!/bin/sh\necho workspace-ok\n")
+            startup.chmod(0o755)
+            parent = base / "restricted"
+            root = parent / "Project"
+            root.mkdir(parents=True)
+            command = self.registry_command(base, {"active": {"root": str(good)}, "retired": {"root": str(root)}})
+            for cause in ("permission denied", "symlink loop"):
+                with self.subTest(cause=cause):
+                    try:
+                        if cause == "permission denied":
+                            parent.chmod(0)
+                            try:
+                                root.stat()
+                            except PermissionError:
+                                pass
+                            else:
+                                self.skipTest("The executing identity can traverse the restricted directory")
+                        else:
+                            root.rmdir()
+                            root.symlink_to(root.name)
+                        for args in (("projects",), ("context", "active")):
+                            result = self.run_command(*args, command=command, expected=1)
+                            self.assertEqual(result.stdout, "")
+                            self.assertIn("Invalid local project root: retired", result.stderr)
+                    finally:
+                        parent.chmod(0o755)
 
     def test_context_reports_missing_startup(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -178,13 +240,15 @@ class AgentPlusLifecycleTests(unittest.TestCase):
             destination_parent_fd: int,
             destination_name: str,
             phase: str,
-            expected: str | None = None,
+            expected: str,
+            live: Any,
+            workspace_fd: int,
         ) -> str:
             nonlocal calls
             calls += 1
             if calls == fail_at:
                 raise manager.ManagerError("injected commit failure")
-            return real_replace(source_fd, destination_parent_fd, destination_name, phase, expected)
+            return real_replace(source_fd, destination_parent_fd, destination_name, phase, expected, live, workspace_fd)
 
         with (
             mock.patch.object(manager, "_replace_for_upgrade", side_effect=fail_replace),
@@ -192,6 +256,351 @@ class AgentPlusLifecycleTests(unittest.TestCase):
         ):
             manager.upgrade(target)
         self.assertIn("recover --target", str(raised.exception))
+
+    def test_audit_existing_destinations_preserve_later_edits(self) -> None:
+        manager = self.load_manager()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.initialize(root)
+            path = root / "AGENTS.md"
+            prior = path.read_bytes()
+            stage = manager._copy_stage
+
+            def edit_after_snapshot(*args: Any) -> Any:
+                result = stage(*args)
+                path.write_bytes(b"owner edit")
+                return result
+
+            with (
+                mock.patch.object(manager, "_copy_stage", side_effect=edit_after_snapshot),
+                self.assertRaisesRegex(manager.ManagerError, "AGENTS.md"),
+            ):
+                manager.upgrade(root)
+            self.assertEqual(path.read_bytes(), b"owner edit")
+            with mock.patch.object(manager, "_copy_to_atomic_restore") as restore:
+                with self.assertRaisesRegex(manager.ManagerError, "AGENTS.md"):
+                    manager.recover(root)
+                restore.assert_not_called()
+            path.write_bytes(prior)
+            real_restore = manager._copy_to_atomic_restore
+
+            def edit_at_restore(*args: Any) -> Any:
+                if args[2] == "AGENTS.md":
+                    path.write_bytes(b"second edit")
+                return real_restore(*args)
+
+            with (
+                mock.patch.object(manager, "_copy_to_atomic_restore", side_effect=edit_at_restore),
+                self.assertRaisesRegex(manager.ManagerError, "AGENTS.md"),
+            ):
+                manager.recover(root)
+            self.run_command("recover", "--target", str(root), expected=1)
+            self.assertEqual(path.read_bytes(), b"second edit")
+            path.write_bytes(prior)
+            self.run_command("recover", "--target", str(root))
+            self.run_command("status", "--target", str(root))
+
+    def test_audit_interrupted_recovery_preserves_edit_before_first_restore(self) -> None:
+        manager = self.load_manager()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.initialize(root)
+            self.induce_commit_failure(manager, root, 2)
+            edited = root / "tests/test_interface_consumer_guard.py"
+            edited.write_bytes(b"owner changed this file after the interruption")
+            before = self.installation_snapshot(root)
+            result = self.run_command("recover", "--target", str(root), expected=1)
+            self.assertIn("tests/test_interface_consumer_guard.py", result.stderr)
+            self.assert_installation_snapshot(root, before)
+            self.assertEqual(self.journal(root)["restored_files"], [])
+            backup = root / ".agent-plus/.transactions" / self.journal(root)["transaction_id"] / "snapshot"
+            self.assertTrue((backup / "tests/test_interface_consumer_guard.py").is_file())
+
+    def test_audit_terminal_cleanup_restarts_and_checks_modes(self) -> None:
+        manager = self.load_manager()
+        for outcome in ("commit", "restore"):
+            for interruption in ("before", "during", "after"):
+                with self.subTest(outcome=outcome, interruption=interruption), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    self.initialize(root)
+                    if outcome == "restore":
+                        self.induce_commit_failure(manager, root, 2)
+                    cleanup = manager._cleanup_workspace
+
+                    def interrupt(fs: Any, transaction_id: str, *, mode: str = interruption, project: Path = root, clean: Any = cleanup) -> None:
+                        if mode == "during":
+                            scratch = project / ".agent-plus/.transactions" / transaction_id
+                            shutil.rmtree(scratch / "snapshot")
+                        elif mode == "after":
+                            clean(fs, transaction_id)
+                        raise KeyboardInterrupt
+
+                    operation = manager.recover if outcome == "restore" else manager.upgrade
+                    with (
+                        mock.patch.object(manager, "_cleanup_workspace", side_effect=interrupt),
+                        self.assertRaises(KeyboardInterrupt),
+                    ):
+                        operation(root)
+                    startup = root / "scripts/ai-context.sh"
+                    startup.chmod(0o644)
+                    self.run_command("recover", "--target", str(root), expected=1)
+                    self.assertTrue(self.journal_path_exists(root))
+                    startup.chmod(0o755)
+                    result = self.run_command("recover", "--target", str(root))
+                    self.assertIn("restored prior" if outcome == "restore" else "retained upgraded", result.stdout)
+                    self.run_command("status", "--target", str(root))
+                    self.assertFalse(self.journal_path_exists(root))
+
+    def test_audit_interrupted_addition_distinguishes_owner_replacement(self) -> None:
+        manager = self.load_manager()
+        for change in ("unchanged", "replace", "edit", "legacy-unproven"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.initialize(root)
+                self.downgrade_to_v1(root)
+                create = manager._create_for_upgrade
+
+                def interrupt(*args: Any, publish: Any = create) -> None:
+                    publish(*args)
+                    raise KeyboardInterrupt
+
+                with (
+                    mock.patch.object(manager, "_create_for_upgrade", side_effect=interrupt),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    manager.upgrade(root)
+                relative = ".agent-plus/active-chain-example.json"
+                path = root / relative
+                self.assertNotIn(relative, self.journal(root)["committed_files"])
+                if change == "unchanged":
+                    self.run_command("recover", "--target", str(root))
+                    self.assertFalse(path.exists())
+                    self.run_command("upgrade", "--target", str(root))
+                else:
+                    if change == "replace":
+                        replacement = root / "replacement"
+                        shutil.copy2(path, replacement)
+                        replacement.replace(path)
+                    elif change == "edit":
+                        path.write_text("owner edit")
+                    else:
+                        transaction = root / ".agent-plus/.transactions" / self.journal(root)["transaction_id"]
+                        for witness in transaction.glob("adding-*"):
+                            witness.unlink()
+                    identity = path.stat().st_ino, path.read_bytes()
+                    for _ in range(2):
+                        self.run_command("recover", "--target", str(root), expected=1)
+                        self.assertTrue(self.journal_path_exists(root))
+                        self.assertEqual((path.stat().st_ino, path.read_bytes()), identity)
+
+    def test_audit_doctor_checks_only_installation_and_redacts_matches(self) -> None:
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.initialize(root)
+            sentinel = "private-note-sentinel"
+            fake_path = "/" + "Users/" + sentinel
+            managed = root / "AGENTS.md"
+            original = managed.read_text()
+            manifest_path = root / ".agent-plus/install-manifest.json"
+            cases = (
+                ("draft.md", fake_path, "", ""),
+                ("draft.md", "[draft](unpublished.md)", "", ""),
+                ("other.py", "INTERFACE_" + "CONSUMER_SCHEMA_VERSION", "", ""),
+                ("draft.md", "", fake_path, "Safety scan failed"),
+                ("draft.md", "", "[draft](" + sentinel + ")", "Broken local link"),
+            )
+            for owner_name, private_text, managed_text, expected in cases:
+                owner_file = root / owner_name
+                owner_file.write_text(private_text)
+                managed.write_text(original + "\n" + managed_text)
+                manifest = json.loads(manifest_path.read_text())
+                manifest["managed_files"]["AGENTS.md"] = hashlib.sha256(managed.read_bytes()).hexdigest()
+                manifest_path.write_text(json.dumps(manifest))
+                for driver in (ROOT / "scripts/agent-plus-doctor.sh", root / "scripts/agent-plus-doctor.sh"):
+                    with self.subTest(owner=owner_name, expected=expected, driver=driver):
+                        result = subprocess.run([str(driver), "--target", str(root)], capture_output=True, text=True, check=False)
+                        output = result.stdout + result.stderr
+                        self.assertNotIn(sentinel, output)
+                        self.assertEqual(result.returncode, int(bool(expected)), output)
+                        if expected:
+                            self.assertIn(expected, output)
+                            self.assertIn("AGENTS.md", output)
+                            self.assertIn("[REDACTED]", output)
+                owner_file.unlink()
+
+    def test_audit_registry_rejects_ambiguous_scope_before_listing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            command = self.registry_command(base, {})
+            registry = command.parent.parent / ".agent-plus/local-projects.json"
+            entry = json.dumps({"root": str(base)})
+            for body in ('"team":' + entry + ',"team":' + entry,
+                         '"alpha":' + entry + ',"team":{"root":"relative"}'):
+                registry.write_text('{"projects":{' + body + '}}')
+                for arguments in (("projects",), ("context", "team")):
+                    with self.subTest(registry=body, arguments=arguments):
+                        result = self.run_command(*arguments, command=command, expected=1)
+                        self.assertEqual(result.stdout, "")
+                        self.assertNotIn("Traceback", result.stderr)
+            for name in ("one", "two"):
+                cwd = base / name
+                startup = cwd / "relative/scripts/ai-context.sh"
+                startup.parent.mkdir(parents=True)
+                startup.write_text("#!/bin/sh\npwd\n")
+                startup.chmod(0o755)
+                with self.subTest(cwd=name):
+                    result = subprocess.run([str(command), "context", "team"], cwd=cwd, capture_output=True, check=False)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, b"")
+            registry.write_text(json.dumps({"projects": {"a": {"root": str(base)}, "b": {"root": str(base / "tmp/..")}}}))
+            self.assertEqual(len(self.run_command("projects", command=command).stdout.splitlines()), 1)
+            registry.unlink()
+            target = base / "explicit"
+            target.mkdir()
+            self.initialize(target)
+            self.run_command("status", "--target", str(target))
+            self.run_command("doctor", "--readiness", "--target", str(target))
+
+    def test_reset_recovery_authenticates_where_candidate_bytes_came_from(self) -> None:
+        import hashlib
+
+        manager = self.load_manager()
+        first = ".agent-plus/PROFILE.md"
+        later = "scripts/interface_consumer_guard.py"
+        for case in ("later-owner", "next-owner", "interrupted-write", "equal-owner-replacement",
+                     "missing-proof", "edited-after-restore", "unchanged-owner-object"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.initialize(root)
+                manifest_path = root / ".agent-plus/install-manifest.json"
+                manifest = json.loads(manifest_path.read_text())
+                candidate = {name: (root / name).read_bytes() for name in (first, later)}
+                prior = {name: data + b"\n# Synthetic earlier managed release\n" for name, data in candidate.items()}
+                for name, data in prior.items():
+                    (root / name).write_bytes(data)
+                    manifest["managed_files"][name] = hashlib.sha256(data).hexdigest()
+                manifest_path.write_text(json.dumps(manifest))
+                publish = manager._replace_for_upgrade
+
+                def interrupt(*args: Any, scenario: str = case, write: Any = publish) -> Any:
+                    if scenario == "edited-after-restore":
+                        if args[2] == "PROFILE.md":
+                            return write(*args)
+                    elif scenario in {"interrupted-write", "equal-owner-replacement", "missing-proof"}:
+                        write(*args)
+                    raise KeyboardInterrupt
+
+                with (
+                    mock.patch.object(manager, "_replace_for_upgrade", side_effect=interrupt),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    manager.upgrade(root)
+                journal = self.journal(root)
+                self.assertEqual(journal["commit_files"][0], first)
+                self.assertEqual(journal["committed_files"], [first] if case == "edited-after-restore" else [])
+                path = root / (later if case == "later-owner" else first)
+                if case in {"later-owner", "next-owner"}:
+                    path.write_bytes(candidate[str(path.relative_to(root))])
+                elif case == "equal-owner-replacement":
+                    owner = root / "owner-copy"
+                    owner.write_bytes(path.read_bytes())
+                    owner.replace(path)
+                elif case == "missing-proof":
+                    scratch = root / ".agent-plus/.transactions" / journal["transaction_id"]
+                    for witness in scratch.glob("replaced-*"):
+                        witness.unlink()
+                elif case == "edited-after-restore":
+                    restore = manager._copy_to_atomic_restore
+
+                    def pause_after_first(*args: Any, write: Any = restore) -> Any:
+                        if args[2] == "PROFILE.md":
+                            return write(*args)
+                        raise KeyboardInterrupt
+
+                    with (
+                        mock.patch.object(manager, "_copy_to_atomic_restore", side_effect=pause_after_first),
+                        self.assertRaises(KeyboardInterrupt),
+                    ):
+                        manager.recover(root)
+                    self.assertEqual(self.journal(root)["restored_files"], [first])
+                    self.assertEqual(path.read_bytes(), prior[first])
+                    path.write_bytes(candidate[first])
+                if case in {"interrupted-write", "unchanged-owner-object"}:
+                    self.assertEqual(path.read_bytes(), candidate[first] if case == "interrupted-write" else prior[first])
+                    inode = path.stat().st_ino
+                    self.run_command("recover", "--target", str(root))
+                    self.assertEqual(path.read_bytes(), prior[first])
+                    if case == "unchanged-owner-object":
+                        self.assertEqual(path.stat().st_ino, inode)
+                else:
+                    before = self.installation_snapshot(root)
+                    progress = self.journal(root)["restored_files"]
+                    for _ in range(2):
+                        failure = self.run_command("recover", "--target", str(root), expected=1)
+                        self.assertIn(str(path.relative_to(root)), failure.stderr)
+                        self.assertEqual(self.journal(root)["restored_files"], progress)
+                        self.assert_installation_snapshot(root, before)
+
+    def test_reset_terminal_cleanup_requires_effective_execute_permission(self) -> None:
+        manager = self.load_manager()
+        for endpoint in ("commit", "restore"):
+            with self.subTest(endpoint=endpoint), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.initialize(root)
+                if endpoint == "restore":
+                    self.induce_commit_failure(manager, root, 2)
+                operation = manager.upgrade if endpoint == "commit" else manager.recover
+                with (
+                    mock.patch.object(manager, "_cleanup_workspace", side_effect=KeyboardInterrupt),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    operation(root)
+                path = root / "scripts/ai-context.sh"
+                probe = root / "mode-probe"
+                probe.write_text("#!/bin/sh\nexit 0\n")
+                for mode in (0o644, 0o645, 0o755):
+                    path.chmod(mode)
+                    probe.chmod(mode)
+                    try:
+                        executable = subprocess.run([str(probe)], check=False).returncode == 0
+                    except PermissionError:
+                        executable = False
+                    self.assertEqual(os.access(path, os.X_OK, effective_ids=True), executable)
+                    self.run_command("recover", "--target", str(root), expected=0 if executable else 1)
+                    self.assertEqual(self.journal_path_exists(root), not executable)
+                    if executable:
+                        self.run_command("status", "--target", str(root))
+                        break
+
+    def test_reset_registry_groups_existing_filesystem_objects(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            target = base / "Target"
+            (target / "scripts").mkdir(parents=True)
+            startup = target / "scripts/ai-context.sh"
+            startup.write_text("#!/bin/sh\npwd\n")
+            startup.chmod(0o755)
+            alternate = base / "target"
+            if alternate.exists():
+                self.assertTrue(target.samefile(alternate))
+            else:
+                alternate.mkdir()
+            link = base / "link"
+            link.symlink_to(target, target_is_directory=True)
+            absent = base / "absent"
+            command = self.registry_command(base, {
+                "a": {"root": str(target)}, "b": {"root": str(alternate)},
+                "c": {"root": str(link)}, "d": {"root": str(absent)},
+                "e": {"root": str(absent / "../absent")},
+            })
+            rows = self.run_command("projects", command=command).stdout.splitlines()
+            self.assertEqual(rows[0], f"a\tconsumer\t{target}")
+            self.assertEqual(len(rows), 2 if target.samefile(alternate) else 3)
+            for name in ("a", "c", *(["b"] if target.samefile(alternate) else [])):
+                result = self.run_command("context", name, command=command)
+                self.assertTrue(Path(result.stdout.strip()).samefile(target))
 
     def test_init_doctor_status_and_safe_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -896,12 +1305,13 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                 destination_parent_fd: int,
                 destination_name: str,
                 expected: str,
+                live: Any,
             ) -> str:
                 nonlocal calls
                 calls += 1
                 if calls == 2:
                     raise manager.ManagerError("injected partial restore failure")
-                return real_restore(source_fd, destination_parent_fd, destination_name, expected)
+                return real_restore(source_fd, destination_parent_fd, destination_name, expected, live)
 
             with (
                 mock.patch.object(manager, "_copy_to_atomic_restore", side_effect=fail_restore),
@@ -971,7 +1381,9 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                 destination_parent_fd: int,
                 destination_name: str,
                 phase: str,
-                expected: str | None = None,
+                expected: str,
+                live: Any,
+                workspace_fd: int,
             ) -> str:
                 nonlocal swapped
                 if destination_name == "ESSENTIAL-TASK.md" and not swapped:
@@ -980,7 +1392,7 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                     local_planning.rename(preserved_planning)
                     local_planning.symlink_to(external, target_is_directory=True)
                     swapped = True
-                return real_replace(source_fd, destination_parent_fd, destination_name, phase, expected)
+                return real_replace(source_fd, destination_parent_fd, destination_name, phase, expected, live, workspace_fd)
 
             with (
                 mock.patch.object(manager, "_replace_for_upgrade", side_effect=swap_before_planning_commit),
@@ -1016,7 +1428,7 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                         "pathlib.Path('scripts/agent_plus_manager.py')); "
                         "module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module); "
                         "real=module._replace_for_upgrade; calls=[0]; "
-                        "exec(\"def slow(source_fd, destination_parent_fd, destination_name, phase, expected=None):\\n calls[0] += 1\\n result=real(source_fd, destination_parent_fd, destination_name, phase, expected)\\n if calls[0] == 1: time.sleep(30)\\n return result\"); "
+                        "exec(\"def slow(source_fd, destination_parent_fd, destination_name, phase, expected, live, workspace_fd):\\n calls[0] += 1\\n result=real(source_fd, destination_parent_fd, destination_name, phase, expected, live, workspace_fd)\\n if calls[0] == 1: time.sleep(30)\\n return result\"); "
                         "module._replace_for_upgrade=slow; module.upgrade(pathlib.Path(sys.argv[1]))"
                     ),
                     str(target),
@@ -1104,6 +1516,10 @@ class AgentPlusLifecycleTests(unittest.TestCase):
             )
             self.assertEqual(self.journal(target)["state"], "RECOVERY_REQUIRED")
 
+            with self.assertRaisesRegex(manager.ManagerError, "Managed destination changed"):
+                manager.recover(target)
+            self.assertEqual((target / "AGENTS.md").read_bytes(), mixed_bytes)
+            (target / "AGENTS.md").write_bytes(original["AGENTS.md"])
             manager.recover(target)
             self.assert_installation_snapshot(target, original)
             self.assertFalse(self.journal_path_exists(target))
@@ -1258,7 +1674,9 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                 destination_parent_fd: int,
                 destination_name: str,
                 phase: str,
-                expected: str | None = None,
+                expected: str,
+                live: Any,
+                workspace_fd: int,
             ) -> str:
                 nonlocal swapped
                 if phase == "commit" and destination_name == "ESSENTIAL-TASK.md" and not swapped:
@@ -1268,7 +1686,7 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                     local.rename(preserved)
                     local.symlink_to(external, target_is_directory=True)
                     swapped = True
-                return real_replace(source_fd, destination_parent_fd, destination_name, phase, expected)
+                return real_replace(source_fd, destination_parent_fd, destination_name, phase, expected, live, workspace_fd)
 
             with (
                 mock.patch.object(manager, "_replace_for_upgrade", side_effect=swap_stage),

@@ -379,6 +379,52 @@ os.link = terminate
             ):
                 consumer.validate_receipt(raw, root=root)
 
+    def test_audit_latest_smoke_failure_and_interruption_revoke_success(self):
+        import shlex
+        from unittest import mock
+
+        for guard in (ROOT / "scripts/interface_consumer_guard.py", ROOT / "bootstrap/base/scripts/interface_consumer_guard.py"):
+            with self.subTest(guard=guard), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                packet = self.fixture(root)
+                control = root / "runtime"
+                command = [sys.executable, "-c",
+                           ("import os,signal,sys; from pathlib import Path; mode=Path('runtime').read_text(); "
+                           "os.kill(os.getppid(), signal.SIGTERM) if mode=='interrupt' else None; sys.exit(mode=='fail')")]
+                packet["real_shape_smoke"] = {"required": True, "status": "PASS",
+                                             "command": shlex.join(command), "evidence": consumer.SMOKE_PATH}
+                (root / ".agent-plus").mkdir()
+                receipt = root / ".agent-plus/contract.json"
+                receipt.write_text(json.dumps(packet))
+                validate = [sys.executable, str(guard), "--root", str(root), "--receipt", str(receipt)]
+                record = [*validate, "--record-smoke", "--", *command]
+                for failure in ("fail", "interrupt"):
+                    control.write_text("success")
+                    self.assertEqual(subprocess.run(record, capture_output=True, check=False).returncode, 0)
+                    self.assertEqual(subprocess.run(validate, capture_output=True, check=False).returncode, 0)
+                    invalid = [*validate, "--record-smoke", "--", "different-command"]
+                    self.assertNotEqual(subprocess.run(invalid, capture_output=True, check=False).returncode, 0)
+                    self.assertEqual(subprocess.run(validate, capture_output=True, check=False).returncode, 0)
+                    control.write_text(failure)
+                    self.assertNotEqual(subprocess.run(record, capture_output=True, check=False).returncode, 0)
+                    self.assertNotEqual(subprocess.run(validate, capture_output=True, check=False).returncode, 0)
+
+                control.write_text("success")
+                self.assertEqual(subprocess.run(record, capture_output=True, check=False).returncode, 0)
+                replace = os.replace
+
+                def interrupt_publication(source, destination, publish=replace):
+                    if Path(destination).name == "interface-smoke.json":
+                        raise KeyboardInterrupt
+                    publish(source, destination)
+
+                with (
+                    mock.patch.object(consumer.os, "replace", side_effect=interrupt_publication),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    consumer.record_smoke(packet, root, command)
+                self.assertNotEqual(subprocess.run(validate, capture_output=True, check=False).returncode, 0)
+
     def test_bad_consumer_enums_and_encoding_are_typed(self):
         for field in ("kind", "disposition"):
             for invalid in ([], {}, None, 1):

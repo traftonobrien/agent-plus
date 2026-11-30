@@ -11,6 +11,10 @@ import os
 import stat
 from pathlib import Path
 root = Path(os.environ["ROOT_DIR"])
+for name in ("upgrade-transaction.json", "upgrade-transaction.pending"):
+    marker = root / ".agent-plus" / name
+    if marker.exists() or marker.is_symlink():
+        raise SystemExit("Pending Agent+ transaction; run recover --target")
 for relative in ("AI_WORKFLOW.md", "ESSENTIAL_WORK_PROTOCOL.md"):
     try:
         fd = os.open(root / relative, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
@@ -27,6 +31,10 @@ if [ -e "$ROOT_DIR/.agent-plus/legacy-adoption.json" ] || [ -L "$ROOT_DIR/.agent
   AGENT_PLUS_DOCTOR_SOURCE_ONLY=1 . "$ROOT_DIR/scripts/agent-plus-doctor.sh"
   agent_plus_check_legacy_adoption "$ROOT_DIR"
 else
+  if [ -e "$ROOT_DIR/.agent-plus/install-manifest.json" ] || [ -L "$ROOT_DIR/.agent-plus/install-manifest.json" ] || [ -f "$ROOT_DIR/.agent-plus/project.yaml" ]; then
+    AGENT_PLUS_DOCTOR_SOURCE_ONLY=1 . "$ROOT_DIR/scripts/agent-plus-doctor.sh"
+    agent_plus_check_manifest "$ROOT_DIR"
+  fi
   ROOT_DIR="$ROOT_DIR" python3 - <<'PY'
 import os
 import stat
@@ -51,7 +59,7 @@ if hook.exists() or hook.is_symlink():
         details = os.fstat(hook_fd)
         if stat.S_ISLNK(details.st_mode) or not stat.S_ISREG(details.st_mode):
             raise SystemExit("Project startup check must be a regular file")
-        if not details.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+        if not os.access(hook, os.X_OK, effective_ids=True) or not os.path.samestat(details, hook.lstat()):
             raise SystemExit("Project startup check must be executable")
         result = subprocess.run(
             ["/bin/sh", f"/dev/fd/{hook_fd}"],

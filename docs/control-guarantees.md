@@ -30,7 +30,11 @@ Normal `doctor --target PROJECT` returns `AGENT_PLUS_STRUCTURE_PASS`. It does no
 project startup hook. `doctor --target PROJECT --readiness` explicitly runs the project context check.
 Use readiness only when executing that project's hook is authorized. The legacy adoption route
 retains its mandatory startup gate. Its PASS includes that legacy gate, not scientific readiness.
-The optional consumer CI remains structural. Canonical CI runs the full public validator.
+Required commands must be executable by the current effective user. Both pending journal names block startup and doctor. Readiness exercises the installed context command
+and runs the applicable hook once. Structural doctor checks the installed controls and the named examples.
+The interface example runs against its own source fixture. Safety and link failures name the control and
+redact the matched value. The optional consumer CI runs this structural check. Canonical CI checks the
+full public inventory.
 
 The normal initializer derives its shared script and test leaf inventory from staged files.
 The manifest manager remains the managed-set authority. Tests exercise every managed leaf collision.
@@ -56,7 +60,9 @@ Run its exact command explicitly. The tool never executes a command merely becau
 python3 scripts/interface_consumer_guard.py --root . --receipt RECEIPT.json --record-smoke -- python3 tests/operational_smoke.py
 ```
 
-The receipt's command must equal the shell-quoted explicit argument list. Evidence binds the command,
+The receipt's command must equal the shell-quoted explicit argument list. Starting a valid recording
+removes the current success receipt before the command runs. Failure or interruption leaves the
+check blocked until a new recording succeeds. Evidence binds the command,
 zero exit status, current definition and consumer hashes, and captured output hash. Changed inputs,
 missing evidence, or altered output block validation. Evidence is process-produced local evidence,
 not a signature against an adversary with write access to the repository. A static public example

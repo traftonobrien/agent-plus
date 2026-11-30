@@ -328,6 +328,96 @@ class AgentPlusLegacyAdoptionTests(unittest.TestCase):
             self.run_command("doctor", "--target", str(target))
             self.run_command("status", "--target", str(target))
 
+    def test_audit_doctor_readiness_uses_actual_context_once(self) -> None:
+        for adopted in (False, True):
+            with self.subTest(adopted=adopted), tempfile.TemporaryDirectory() as directory:
+                if adopted:
+                    root = self.make_legacy_target(Path(directory))
+                    self.run_command("adopt", "--target", str(root), "--profile", "research")
+                else:
+                    root = Path(directory)
+                    self.run_command("init", "--target", str(root), "--profile", "research", "--brain-note", "Synthetic")
+                hook = root / ".agent-plus/project-startup-check.sh"
+                hook.write_text("#!/bin/sh\nprintf x >> hook-count\n")
+                hook.chmod(0o755)
+                agent = root / ".agent-plus"
+                count = root / "hook-count"
+                state = root / ".planning/STATE.md"
+                control = root / "AGENTS.md"
+                original_state = state.read_bytes()
+                original_control = control.read_bytes()
+                for fault in ("healthy", "upgrade-transaction.json", "upgrade-transaction.pending", "drift", "unreadable"):
+                    if fault.startswith("upgrade-"):
+                        (agent / fault).touch()
+                    elif fault == "drift":
+                        control.write_bytes(original_control + b"changed")
+                    elif fault == "unreadable":
+                        state.write_bytes(b"\xff")
+                    routes = [
+                        (("startup",), [str(root / "scripts/ai-context.sh")], True),
+                        *((("canonical" if driver.parent.parent == ROOT else "copied", readiness),
+                           [str(driver), "--target", str(root), *(["--readiness"] if readiness else [])], readiness)
+                          for driver in (ROOT / "scripts/agent-plus-doctor.sh", root / "scripts/agent-plus-doctor.sh")
+                          for readiness in (False, True)),
+                    ]
+                    for route, command, startup in routes:
+                        with self.subTest(route=route, fault=fault):
+                            count.unlink(missing_ok=True)
+                            result = subprocess.run(command, cwd=root, capture_output=True, timeout=8, check=False)
+                            executes = (adopted or startup) and fault in {"healthy", "unreadable"}
+                            self.assertEqual(count.read_bytes() if count.exists() else b"", b"x" if executes else b"")
+                            passes = fault == "healthy" or (fault == "unreadable" and not startup)
+                            self.assertEqual(result.returncode == 0, passes, result.stderr)
+                            if not passes:
+                                self.assertNotIn(b"## AGENTS.md", result.stdout)
+                    if fault.startswith("upgrade-"):
+                        (agent / fault).unlink()
+                    state.write_bytes(original_state)
+                    control.write_bytes(original_control)
+
+    def test_reset_permissions_agree_with_current_user_execution(self) -> None:
+        for installation in ("initialized", "adopted", "v1-adopted"):
+            with self.subTest(installation=installation), tempfile.TemporaryDirectory() as directory:
+                if installation == "initialized":
+                    root = Path(directory)
+                    self.run_command("init", "--target", str(root), "--profile", "research", "--brain-note", "Synthetic")
+                elif installation == "adopted":
+                    root = self.make_legacy_target(Path(directory))
+                    self.run_command("adopt", "--target", str(root), "--profile", "research")
+                else:
+                    root = self.make_v1_adopted_target(Path(directory))
+                startup = root / "scripts/ai-context.sh"
+                hook = root / ".agent-plus/project-startup-check.sh"
+                hook.write_text("#!/bin/sh\nexit 0\n")
+                hook.chmod(0o755)
+                probe = root / "mode-probe"
+                probe.write_text("#!/bin/sh\nexit 0\n")
+                for path in (startup, hook):
+                    for mode in (0o645, 0o644, 0o755):
+                        path.chmod(mode)
+                        probe.chmod(mode)
+                        try:
+                            executable = subprocess.run([str(probe)], check=False).returncode == 0
+                        except PermissionError:
+                            executable = False
+                        self.assertEqual(os.access(path, os.X_OK, effective_ids=True), executable)
+                        commands = [[str(startup)]]
+                        for doctor in (ROOT / "scripts/agent-plus-doctor.sh", root / "scripts/agent-plus-doctor.sh"):
+                            commands.extend(([str(doctor), "--target", str(root)],
+                                             [str(doctor), "--target", str(root), "--readiness"]))
+                        # Status verifies managed commands and the mandatory adopted hook.
+                        if path == startup or installation != "initialized":
+                            commands.append([str(COMMAND), "status", "--target", str(root)])
+                        for command in commands:
+                            with self.subTest(command=command, path=path.name, mode=oct(mode)):
+                                try:
+                                    result = subprocess.run(command, cwd=root, capture_output=True, check=False)
+                                except PermissionError:
+                                    self.assertFalse(executable)
+                                else:
+                                    passing = (0, 3) if "status" in command else (0,)
+                                    self.assertEqual(result.returncode in passing, executable, result.stderr)
+
     def test_removed_startup_check_blocks_declared_adoption(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             target = self.make_legacy_target(Path(directory))

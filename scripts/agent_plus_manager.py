@@ -18,7 +18,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from types import TracebackType
-from typing import Any, Literal, Self
+from typing import Any, Literal, NamedTuple, Self
 
 LEGACY_MANIFEST_SCHEMA = "agent-plus-install/v1"
 SCHEMA = "agent-plus-install/v2"
@@ -100,7 +100,7 @@ JOURNAL_KEYS = frozenset(
     }
 )
 SNAPSHOT_REQUIRED_STATES = frozenset(
-    {"STAGING", "READY", "COMMITTING", "RECOVERY_REQUIRED", "RECOVERING", "COMMITTED", "RECOVERED"}
+    {"STAGING", "READY", "COMMITTING", "RECOVERY_REQUIRED", "RECOVERING", "COMMITTED", "RECOVERED", "RESTORE_CLEANUP"}
 )
 
 
@@ -236,7 +236,7 @@ def _open_regular(parent_fd: int, name: str, *, writable: bool = False, create: 
     _safe_parts(name)
     if "/" in name:
         raise ManagerError(f"File component is not singular: {name}")
-    flags = (os.O_RDWR if writable else os.O_RDONLY) | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    flags = (os.O_RDWR if writable else os.O_RDONLY) | os.O_NONBLOCK | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     if create:
         flags |= os.O_CREAT | os.O_EXCL
     try:
@@ -294,12 +294,56 @@ def _check_destination_leaf(parent_fd: int, name: str, phase: str) -> None:
         raise ManagerError(f"Unsafe {phase} destination: {name}")
 
 
+def _can_execute(root_fd: int, relative: str, opened: os.stat_result) -> bool:
+    """Check effective access to the regular object that was opened."""
+    parent, leaf = _walk_parent(root_fd, relative)
+    try:
+        return os.access(leaf, os.X_OK, dir_fd=parent, effective_ids=True) and os.path.samestat(
+            opened, os.stat(leaf, dir_fd=parent, follow_symlinks=False)
+        )
+    except OSError:
+        return False
+    finally:
+        os.close(parent)
+
+
+class LiveDestination(NamedTuple):
+    relative: str
+    prior: str
+    replacement: tuple[str, os.stat_result] | None = None
+
+
+def _verify_live_destination(parent: int, leaf: str, live: LiveDestination) -> bool:
+    """Reject unknown state. Return whether the transaction published the current file."""
+    fd = _open_regular(parent, leaf)
+    try:
+        opened = os.fstat(fd)
+        if live.relative in REQUIRED_EXECUTABLES and not _can_execute(parent, leaf, opened):
+            raise ManagerError(f"Managed command is not executable: {live.relative}")
+        digest = _hash_fd(fd, live.relative)
+        owned = (live.replacement is not None and digest == live.replacement[0]
+                 and os.path.samestat(opened, live.replacement[1]))
+        if digest != live.prior and not owned:
+            raise ManagerError(f"Managed destination changed: {live.relative}")
+        try:
+            current = os.stat(leaf, dir_fd=parent, follow_symlinks=False)
+        except OSError as exc:
+            raise _os_failure(f"Cannot recheck managed destination {live.relative}", exc) from exc
+        if not os.path.samestat(opened, current) or opened.st_ctime_ns != current.st_ctime_ns:
+            raise ManagerError(f"Managed destination changed: {live.relative}")
+        return owned
+    finally:
+        os.close(fd)
+
+
 def _copy_fd_to_atomic_destination(
     source_fd: int,
     destination_parent_fd: int,
     destination_name: str,
     expected: str | None,
     phase: str,
+    live: LiveDestination | None = None,
+    witness: tuple[int, str] | None = None,
 ) -> str:
     source_details = os.fstat(source_fd)
     if not stat.S_ISREG(source_details.st_mode):
@@ -330,7 +374,19 @@ def _copy_fd_to_atomic_destination(
         if expected is not None and actual != expected:
             raise ManagerError(f"{phase} source integrity mismatch: {destination_name}")
         _fsync(output_fd, f"{phase} temporary")
+        if witness is not None:
+            witness_fd, witness_name = witness
+            try:
+                os.link(temporary, witness_name, src_dir_fd=destination_parent_fd,
+                        dst_dir_fd=witness_fd, follow_symlinks=False)
+            except OSError as exc:
+                raise _os_failure(f"Cannot retain {phase} ownership for {destination_name}", exc) from exc
+            _fsync(witness_fd, "replacement witness directory")
         _check_destination_leaf(destination_parent_fd, destination_name, phase)
+        if live is not None:
+            owned = _verify_live_destination(destination_parent_fd, destination_name, live)
+            if phase == "recovery" and not owned:
+                return actual
         try:
             os.rename(
                 temporary,
@@ -340,70 +396,6 @@ def _copy_fd_to_atomic_destination(
             )
         except OSError as exc:
             raise _os_failure(f"Cannot atomically {phase} {destination_name}", exc) from exc
-        _fsync(destination_parent_fd, f"{phase} destination directory")
-        return actual
-    finally:
-        if output_fd is not None:
-            os.close(output_fd)
-        try:
-            os.unlink(temporary, dir_fd=destination_parent_fd)
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            raise _os_failure(f"Cannot remove {phase} temporary", exc) from exc
-
-
-def _copy_fd_to_new_destination(
-    source_fd: int,
-    destination_parent_fd: int,
-    destination_name: str,
-    expected: str,
-    phase: str,
-) -> str:
-    """Publish a new file without replacing an unmanaged destination."""
-    source_details = os.fstat(source_fd)
-    if not stat.S_ISREG(source_details.st_mode):
-        raise ManagerError(f"{phase} source is not a regular file")
-    temporary = f".agent-plus-{uuid.uuid4().hex}.tmp"
-    output_fd: int | None = None
-    try:
-        output_fd = _open_regular(destination_parent_fd, temporary, writable=True, create=True)
-        try:
-            os.fchmod(output_fd, stat.S_IMODE(source_details.st_mode) & 0o777)
-        except OSError as exc:
-            raise _os_failure(f"Cannot preserve {phase} source mode", exc) from exc
-        try:
-            os.lseek(source_fd, 0, os.SEEK_SET)
-        except OSError as exc:
-            raise _os_failure(f"Cannot seek {phase} source", exc) from exc
-        digest = hashlib.sha256()
-        while True:
-            try:
-                chunk = os.read(source_fd, 1024 * 1024)
-            except OSError as exc:
-                raise _os_failure(f"Cannot read {phase} source", exc) from exc
-            if not chunk:
-                break
-            digest.update(chunk)
-            _write_all(output_fd, chunk, f"{phase} temporary")
-        actual = digest.hexdigest()
-        if actual != expected:
-            raise ManagerError(f"{phase} source integrity mismatch: {destination_name}")
-        _fsync(output_fd, f"{phase} temporary")
-        try:
-            os.link(
-                temporary,
-                destination_name,
-                src_dir_fd=destination_parent_fd,
-                dst_dir_fd=destination_parent_fd,
-                follow_symlinks=False,
-            )
-        except FileExistsError as exc:
-            raise ManagerError(
-                f"Refusing to overwrite unmanaged destination: {destination_name}"
-            ) from exc
-        except OSError as exc:
-            raise _os_failure(f"Cannot atomically create {destination_name}", exc) from exc
         _fsync(destination_parent_fd, f"{phase} destination directory")
         return actual
     finally:
@@ -502,7 +494,7 @@ class TransactionFilesystem:
         finally:
             os.close(current)
 
-    def remove_target_regular(self, relative: str, expected: str) -> None:
+    def remove_target_regular(self, relative: str, expected: str, witness: os.stat_result, *, check_only: bool = False) -> None:
         parent, leaf = self.target_parent(relative)
         target_fd: int | None = None
         try:
@@ -516,8 +508,11 @@ class TransactionFilesystem:
                 raise ManagerError(f"Unsafe recovery removal destination: {relative}")
             target_fd = _open_regular(parent, leaf)
             opened = os.fstat(target_fd)
-            if _hash_fd(target_fd, f"candidate-only recovery removal {relative}") != expected:
+            if (not os.path.samestat(opened, witness) or _hash_fd(target_fd, relative) != expected
+                    or (relative in REQUIRED_EXECUTABLES and not _can_execute(parent, leaf, opened))):
                 raise ManagerError(f"Candidate-only recovery file changed: {relative}")
+            if check_only:
+                return
             try:
                 current = os.stat(leaf, dir_fd=parent, follow_symlinks=False)
                 if (
@@ -525,6 +520,7 @@ class TransactionFilesystem:
                     or not stat.S_ISREG(current.st_mode)
                     or current.st_dev != opened.st_dev
                     or current.st_ino != opened.st_ino
+                    or current.st_ctime_ns != opened.st_ctime_ns
                 ):
                     raise ManagerError(f"Candidate-only recovery file changed: {relative}")
                 os.unlink(leaf, dir_fd=parent)
@@ -861,7 +857,7 @@ def _open_startup_check(fs: TransactionFilesystem, *, required: bool = False) ->
     if not stat.S_ISREG(details.st_mode):
         os.close(fd)
         raise ManagerError("Project startup check is not a regular file")
-    if not details.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+    if not _can_execute(fs.target_fd, STARTUP_CHECK_RELATIVE, details):
         os.close(fd)
         raise ManagerError("Project startup check is not executable")
     return fd
@@ -908,12 +904,12 @@ def _validate_adoption(
 ) -> None:
     if adoption["profile"] != manifest["profile"]:
         raise ManagerError("Legacy adoption profile does not match install manifest")
+    if _drift(fs, manifest):
+        raise ManagerError("Legacy adoption has managed-file drift")
     if execute_startup_check:
         _run_startup_check(fs, required=True)
     else:
         _startup_check_state(fs, required=True)
-    if _drift(fs, manifest):
-        raise ManagerError("Legacy adoption has managed-file drift")
 
 
 def _safe_manifest_entry(relative: Any, digest: Any) -> bool:
@@ -967,6 +963,8 @@ def _optional_target_file(
 def _target_digest(fs: TransactionFilesystem, relative: str) -> str:
     fd = fs.target_file(relative)
     try:
+        if relative in REQUIRED_EXECUTABLES and not _can_execute(fs.target_fd, relative, os.fstat(fd)):
+            raise ManagerError(f"Managed command is not executable: {relative}")
         return _hash_fd(fd, relative)
     finally:
         os.close(fd)
@@ -1005,9 +1003,7 @@ def _assert_canonical_targets(fs: TransactionFilesystem, profile: str) -> dict[s
             os.close(target_fd)
         if actual != expected:
             raise ManagerError(f"Refusing adoption because managed bytes differ: {relative}")
-        if relative in REQUIRED_EXECUTABLES and not details.st_mode & (
-            stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
-        ):
+        if relative in REQUIRED_EXECUTABLES and not _can_execute(fs.target_fd, relative, details):
             raise ManagerError(f"Refusing adoption because managed mode differs: {relative}")
     return candidate
 
@@ -1041,9 +1037,7 @@ def _drift(fs: TransactionFilesystem, manifest: dict[str, Any]) -> list[str]:
                 os.close(target_fd)
             if actual != expected:
                 drift.append(f"modified:{relative}")
-            elif relative in REQUIRED_EXECUTABLES and not details.st_mode & (
-                stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
-            ):
+            elif relative in REQUIRED_EXECUTABLES and not _can_execute(fs.target_fd, relative, details):
                 drift.append(f"mode:{relative}")
     return drift
 
@@ -1063,35 +1057,42 @@ def _replace_for_upgrade(
     destination_parent_fd: int,
     destination_name: str,
     phase: str,
-    expected: str | None = None,
+    expected: str,
+    live: LiveDestination,
+    workspace_fd: int,
 ) -> str:
-    """Copy candidate bytes into a target-parent temp and rename within that handle."""
-    return _copy_fd_to_atomic_destination(source_fd, destination_parent_fd, destination_name, expected, phase)
+    witness = workspace_fd, _witness_name("replaced", live.relative)
+    return _copy_fd_to_atomic_destination(source_fd, destination_parent_fd, destination_name, expected, phase, live, witness)
+
+
+def _witness_name(kind: str, relative: str) -> str:
+    return kind + "-" + _hash_bytes(relative.encode())
 
 
 def _create_for_upgrade(
-    source_fd: int,
-    destination_parent_fd: int,
-    destination_name: str,
-    phase: str,
-    expected: str,
-) -> str:
-    return _copy_fd_to_new_destination(
-        source_fd,
-        destination_parent_fd,
-        destination_name,
-        expected,
-        phase,
-    )
+    source_fd: int, parent: int, leaf: str, workspace: TransactionWorkspace, relative: str, expected: str
+) -> None:
+    # Keep the link source through cleanup. A pathname or a digest cannot identify an owner replacement.
+    witness = _witness_name("adding", relative)
+    _copy_fd_to_atomic_destination(source_fd, workspace.root_fd, witness, expected, "addition witness")
+    try:
+        os.link(witness, leaf, src_dir_fd=workspace.root_fd, dst_dir_fd=parent, follow_symlinks=False)
+    except FileExistsError as exc:
+        try:
+            os.rename(witness, "collision-" + witness, src_dir_fd=workspace.root_fd, dst_dir_fd=workspace.root_fd)
+        except OSError as error:
+            raise _os_failure(f"Cannot record candidate-only collision {relative}", error) from error
+        _fsync(workspace.root_fd, "unpublished addition witness")
+        raise ManagerError(f"Refusing to overwrite unmanaged destination: {relative}") from exc
+    except OSError as exc:
+        raise _os_failure(f"Cannot atomically create {relative}", exc) from exc
+    _fsync(parent, "addition destination directory")
 
 
 def _copy_to_atomic_restore(
-    source_fd: int,
-    destination_parent_fd: int,
-    destination_name: str,
-    expected: str,
+    source_fd: int, parent: int, leaf: str, expected: str, live: LiveDestination
 ) -> str:
-    return _copy_fd_to_atomic_destination(source_fd, destination_parent_fd, destination_name, expected, "recovery")
+    return _copy_fd_to_atomic_destination(source_fd, parent, leaf, expected, "recovery", live)
 
 
 def _journal_base(
@@ -1148,7 +1149,7 @@ def _validate_journal(value: dict[str, Any]) -> dict[str, Any]:
     _safe_parts(value["transaction_id"])
     if value.get("profile") not in ALLOWED_PROFILES:
         raise ManagerError("Invalid transaction profile")
-    if value.get("state") not in {"SNAPSHOTTING", "STAGING", "READY", "COMMITTING", "RECOVERY_REQUIRED", "RECOVERING", "COMMITTED", "RECOVERED", "ABORTED"}:
+    if value.get("state") not in {"SNAPSHOTTING", "STAGING", "READY", "COMMITTING", "RECOVERY_REQUIRED", "RECOVERING", "COMMITTED", "RECOVERED", "RESTORE_CLEANUP", "ABORTED"}:
         raise ManagerError("Invalid transaction state")
     for key in (
         "managed_files",
@@ -1222,9 +1223,7 @@ def _validate_journal(value: dict[str, Any]) -> dict[str, Any]:
     if value["snapshot_complete"]:
         if recovery_keys != set(value["recovery_files"]):
             raise ManagerError("Transaction recovery digests are incomplete")
-        if not _safe_manifest_entry(
-            ".agent-plus/install-manifest.json", value["prior_manifest_sha256"]
-        ):
+        if value["recovery_digests"][".agent-plus/install-manifest.json"] != value["prior_manifest_sha256"]:
             raise ManagerError("Transaction prior manifest digest is invalid")
     elif recovery_keys or value["prior_manifest_sha256"]:
         raise ManagerError("Incomplete snapshot contains recovery authority")
@@ -1241,9 +1240,9 @@ def _validate_journal(value: dict[str, Any]) -> dict[str, Any]:
         raise ManagerError("Incomplete stage contains a candidate manifest digest")
     if value["state"] in SNAPSHOT_REQUIRED_STATES and not value["snapshot_complete"]:
         raise ManagerError("Transaction state requires a complete snapshot")
-    if value["state"] == "COMMITTED" and value["committed_files"] != value["commit_files"]:
+    if value["state"] == "COMMITTED" and (not value["stage_complete"] or value["committed_files"] != value["commit_files"]):
         raise ManagerError("Committed transaction has incomplete progress")
-    if value["state"] == "RECOVERED":
+    if value["state"] in {"RECOVERED", "RESTORE_CLEANUP"}:
         if value["restored_files"] != value["recovery_files"]:
             raise ManagerError("Recovered transaction has incomplete restore progress")
         if value["removed_files"] != created_candidate_files:
@@ -1266,7 +1265,7 @@ def _restart_action(
         return "verify_commit"
     if journal["state"] == "RECOVERED":
         return "verify_recovery"
-    if journal["state"] == "ABORTED":
+    if journal["state"] in {"ABORTED", "RESTORE_CLEANUP"}:
         return "cleanup"
     return "restore"
 
@@ -1399,9 +1398,10 @@ def _commit(fs: TransactionFilesystem, workspace: TransactionWorkspace, journal:
             try:
                 expected = journal["candidate_managed_files"].get(relative, journal["candidate_manifest_sha256"])
                 if relative in candidate_only:
-                    _create_for_upgrade(source_fd, parent, leaf, "commit", expected)
+                    _create_for_upgrade(source_fd, parent, leaf, workspace, relative, expected)
                 else:
-                    _replace_for_upgrade(source_fd, parent, leaf, "commit", expected)
+                    live = LiveDestination(relative, journal["recovery_digests"][relative])
+                    _replace_for_upgrade(source_fd, parent, leaf, "commit", expected, live, workspace.root_fd)
             finally:
                 os.close(parent)
         finally:
@@ -1411,9 +1411,15 @@ def _commit(fs: TransactionFilesystem, workspace: TransactionWorkspace, journal:
 
 
 def _verify_committed(fs: TransactionFilesystem, journal: dict[str, Any]) -> None:
-    for relative, expected in journal["candidate_managed_files"].items():
-        if _target_digest(fs, relative) != expected:
-            raise ManagerError(f"Committed file verification failed: {relative}")
+    manifest = _manifest(fs)
+    if (manifest["managed_files"] != journal["candidate_managed_files"]
+            or manifest["agent_plus_version"] != journal["candidate_version"]
+            or _manifest_set_id(manifest) != journal["candidate_managed_set_id"]
+            or manifest["profile"] != journal["profile"]):
+        raise ManagerError("Committed manifest differs from the transaction candidate")
+    drift = _drift(fs, manifest)
+    if drift:
+        raise ManagerError(f"Committed file verification failed: {drift[0]}")
     if _target_digest(fs, ".agent-plus/install-manifest.json") != journal["candidate_manifest_sha256"]:
         raise ManagerError("Committed manifest verification failed")
 
@@ -1427,6 +1433,10 @@ def _verify_recovered(fs: TransactionFilesystem, journal: dict[str, Any]) -> Non
         raise ManagerError("Recovered target manifest schema is not exact")
     if _manifest_set_id(manifest) != journal["prior_managed_set_id"]:
         raise ManagerError("Recovered target managed-set identity is not exact")
+    if manifest["profile"] != journal["profile"] or any(
+        journal["recovery_digests"][name] != digest for name, digest in manifest["managed_files"].items()
+    ):
+        raise ManagerError("Recovered target differs from its installed manifest")
     for relative in journal["recovery_files"]:
         expected = journal["recovery_digests"][relative]
         if _target_digest(fs, relative) != expected:
@@ -1444,6 +1454,8 @@ def _preflight_recovery_sources(
         expected = journal["recovery_digests"][relative]
         source_fd = workspace.source_file("snapshot", relative)
         try:
+            if relative in REQUIRED_EXECUTABLES and not _can_execute(workspace.snapshot_fd, relative, os.fstat(source_fd)):
+                raise ManagerError(f"Snapshot command is not executable: {relative}")
             if _hash_fd(source_fd, f"snapshot {relative}") != expected:
                 raise ManagerError(f"Recovery snapshot integrity mismatch: {relative}")
         finally:
@@ -1612,101 +1624,174 @@ def upgrade(target: Path) -> None:
 
 def recover(target: Path) -> None:
     with TransactionFilesystem(target) as fs, fs.lock(allow_stale=True):
-            if not fs.prepare_journal_recovery():
-                print("Agent+ recovery: no pending transaction")
-                return
-            journal = _load_journal(fs)
-            transaction_id = journal["transaction_id"]
-            restart_action = _restart_action(journal)
-            if restart_action == "abort":
-                try:
-                    if fs.transaction_workspace_exists(transaction_id):
-                        _cleanup_workspace(fs, transaction_id)
-                    fs.remove_journal()
-                except ManagerError as exc:
-                    raise ManagerError(
-                        f"Recovery terminal cleanup failed; retry recover --target: {exc}"
-                    ) from exc
-                print("Agent+ recovery: discarded incomplete precommit transaction")
-                return
-            with fs.workspace(transaction_id) as workspace:
-                if restart_action == "verify_commit":
-                    _verify_committed(fs, journal)
-                elif restart_action == "verify_recovery":
-                    try:
-                        _preflight_recovery_sources(workspace, journal)
-                        _verify_recovered(fs, journal)
-                    except ManagerError as exc:
-                        journal["state"] = "RECOVERY_REQUIRED"
-                        journal["last_error"] = str(exc)
-                        fs.write_journal(journal)
-                        raise ManagerError(f"{exc}; retry recover --target") from exc
-                elif restart_action == "restore":
-                    try:
-                        _preflight_recovery_sources(workspace, journal)
-                        for relative in journal["recovery_files"]:
-                            expected = journal["recovery_digests"][relative]
-                            source_fd = workspace.source_file("snapshot", relative)
-                            try:
-                                parent, leaf = fs.target_parent(relative)
-                                try:
-                                    _copy_to_atomic_restore(source_fd, parent, leaf, expected)
-                                finally:
-                                    os.close(parent)
-                            finally:
-                                os.close(source_fd)
-                            if relative not in journal["restored_files"]:
-                                journal["restored_files"].append(relative)
-                            journal["state"] = "RECOVERING"
-                            fs.write_journal(journal)
-                        for relative in _created_candidate_files(journal):
-                            fs.remove_target_regular(
-                                relative, journal["candidate_managed_files"][relative]
-                            )
-                            if relative not in journal["removed_files"]:
-                                journal["removed_files"].append(relative)
-                            journal["state"] = "RECOVERING"
-                            fs.write_journal(journal)
-                        for relative, expected in journal["recovery_digests"].items():
-                            if _target_digest(fs, relative) != expected:
-                                raise ManagerError(f"Recovery verification failed: {relative}")
-                        for relative in _created_candidate_files(journal):
-                            if fs.target_entry_exists(relative):
-                                raise ManagerError(
-                                    f"Recovery retained candidate-only file: {relative}"
-                                )
-                        journal["state"] = "RECOVERED"
-                        journal["last_error"] = ""
-                        fs.write_journal(journal)
-                    except ManagerError as exc:
-                        journal["state"] = "RECOVERY_REQUIRED"
-                        journal["last_error"] = str(exc)
-                        fs.write_journal(journal)
-                        raise ManagerError(f"{exc}; retry recover --target") from exc
+        if not fs.prepare_journal_recovery():
+            print("Agent+ recovery: no pending transaction")
+            return
+        journal = _load_journal(fs)
+        transaction_id = journal["transaction_id"]
+        restart_action = _restart_action(journal)
+        if restart_action == "abort":
             try:
-                _cleanup_workspace(fs, transaction_id)
+                if fs.transaction_workspace_exists(transaction_id):
+                    _cleanup_workspace(fs, transaction_id)
                 fs.remove_journal()
             except ManagerError as exc:
-                raise ManagerError(f"Recovery terminal cleanup failed; retry recover --target: {exc}") from exc
-            print("Agent+ recovery: restored prior installation")
+                raise ManagerError(
+                    f"Recovery terminal cleanup failed; retry recover --target: {exc}"
+                ) from exc
+            print("Agent+ recovery: discarded incomplete precommit transaction")
+            return
+        if restart_action == "verify_commit":
+            _verify_committed(fs, journal)
+        elif restart_action == "cleanup":
+            _verify_recovered(fs, journal)
+        else:
+            try:
+                with fs.workspace(transaction_id) as workspace:
+                    _preflight_recovery_sources(workspace, journal)
+                    if restart_action == "restore":
+                        _restore(fs, workspace, journal)
+                    _verify_recovered(fs, journal)
+                    journal["state"] = "RESTORE_CLEANUP"
+                    journal["last_error"] = ""
+                    fs.write_journal(journal)
+            except ManagerError as exc:
+                journal["state"] = "RECOVERY_REQUIRED"
+                journal["last_error"] = str(exc)
+                fs.write_journal(journal)
+                raise ManagerError(f"{exc}; retry recover --target") from exc
+        try:
+            if fs.transaction_workspace_exists(transaction_id):
+                _cleanup_workspace(fs, transaction_id)
+            fs.remove_journal()
+        except ManagerError as exc:
+            raise ManagerError(f"Recovery terminal cleanup failed; retry recover --target: {exc}") from exc
+        result = "retained upgraded installation" if restart_action == "verify_commit" else "restored prior installation"
+        print(f"Agent+ recovery: {result}")
+
+
+def _restore(fs: TransactionFilesystem, workspace: TransactionWorkspace, journal: dict[str, Any]) -> None:
+    # At most one publication can precede its progress record. Neither the prefix
+    # nor its next path grants permission to restore an owner's matching copy.
+    reached = set()
+    if journal["stage_complete"] and journal["state"] in {"COMMITTING", "RECOVERY_REQUIRED", "RECOVERING"}:
+        reached.update(journal["commit_files"][:len(journal["committed_files"]) + 1])
+        reached.difference_update(journal["restored_files"])
+    destinations = {}
+    for relative, prior in journal["recovery_digests"].items():
+        replacement = None
+        if relative in reached:
+            try:
+                witness = os.stat(_witness_name("replaced", relative), dir_fd=workspace.root_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass  # No object proof permits only the prior bytes, including for older journals.
+            except OSError as exc:
+                raise _os_failure(f"Cannot inspect replacement witness {relative}", exc) from exc
+            else:
+                candidate = journal["candidate_managed_files"].get(relative, journal["candidate_manifest_sha256"])
+                replacement = candidate, witness
+        live = LiveDestination(relative, prior, replacement)
+        destinations[relative] = live
+        parent, leaf = fs.target_parent(relative)
+        try:
+            _verify_live_destination(parent, leaf, live)
+        finally:
+            os.close(parent)
+
+    additions = {}
+    for relative in journal["candidate_only_files"]:
+        if not fs.target_entry_exists(relative):
+            continue
+        try:
+            witness = os.stat(_witness_name("adding", relative), dir_fd=workspace.root_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            progress = len(journal["committed_files"])
+            pending = journal["commit_files"][progress:progress + 1]
+            if relative in journal["committed_files"]:
+                raise ManagerError(f"Candidate-only recovery ownership is unproven: {relative}") from None
+            if journal["stage_complete"] and relative in pending:
+                # Older journals have no link witness. Only a confirmed no-clobber collision can be left behind.
+                try:
+                    collision = os.stat("collision-" + _witness_name("adding", relative), dir_fd=workspace.root_fd,
+                                        follow_symlinks=False)
+                except FileNotFoundError:
+                    raise ManagerError(f"Candidate-only recovery ownership is unproven: {relative}") from None
+                except OSError as exc:
+                    raise _os_failure(f"Cannot inspect candidate-only collision {relative}", exc) from exc
+                if not stat.S_ISREG(collision.st_mode):
+                    raise ManagerError(f"Invalid candidate-only collision record: {relative}")
+            continue
+        except OSError as exc:
+            raise _os_failure(f"Cannot inspect addition witness {relative}", exc) from exc
+        fs.remove_target_regular(relative, journal["candidate_managed_files"][relative], witness, check_only=True)
+        if relative not in journal["committed_files"]:
+            if relative != journal["commit_files"][len(journal["committed_files"])]:
+                raise ManagerError(f"Unexpected addition progress: {relative}")
+            journal["committed_files"].append(relative)
+            fs.write_journal(journal)
+        additions[relative] = witness
+
+    for relative in journal["recovery_files"]:
+        expected = journal["recovery_digests"][relative]
+        source_fd = workspace.source_file("snapshot", relative)
+        try:
+            parent, leaf = fs.target_parent(relative)
+            try:
+                _copy_to_atomic_restore(source_fd, parent, leaf, expected, destinations[relative])
+            finally:
+                os.close(parent)
+        finally:
+            os.close(source_fd)
+        if relative not in journal["restored_files"]:
+            journal["restored_files"].append(relative)
+        journal["state"] = "RECOVERING"
+        fs.write_journal(journal)
+    for relative in _created_candidate_files(journal):
+        if relative in additions:
+            fs.remove_target_regular(relative, journal["candidate_managed_files"][relative], additions[relative])
+        if relative not in journal["removed_files"]:
+            journal["removed_files"].append(relative)
+        fs.write_journal(journal)
 
 
 def _registry() -> tuple[Path, dict[str, Any]]:
     path = _source_root() / ".agent-plus" / "local-projects.json"
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_reject_duplicate_pairs)
     except (OSError, UnicodeError, ValueError, RecursionError, OverflowError) as exc:
         raise ManagerError("Local project registry is absent or invalid. Copy .agent-plus/local-projects.example.json first.") from exc
     if type(value) is not dict or type(value.get("projects")) is not dict:
         raise ManagerError("Invalid local project registry")
+    for name, entry in value["projects"].items():
+        if type(entry) is not dict or type(entry.get("root")) is not str:
+            raise ManagerError(f"Invalid local project entry: {name}")
+        try:
+            root = Path(entry["root"]).expanduser()
+        except RuntimeError as exc:
+            raise ManagerError(f"Invalid local project root: {name}") from exc
+        if not root.is_absolute():
+            raise ManagerError(f"Local project root must be absolute: {name}")
+        try:
+            resolved = root.resolve()
+            entry["resolved_root"] = resolved
+            try:
+                directory = resolved.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                entry["identity"] = resolved
+            else:
+                entry["identity"] = (directory.st_dev, directory.st_ino)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ManagerError(f"Invalid local project root: {name}") from exc
     return path, value["projects"]
 
 
 def projects() -> None:
     _, entries = _registry()
+    seen = set()
     for name, entry in sorted(entries.items()):
-        if type(entry) is not dict or type(entry.get("root")) is not str:
-            raise ManagerError(f"Invalid local project entry: {name}")
+        if entry["identity"] in seen:
+            continue
+        seen.add(entry["identity"])
         print(f"{name}\t{entry.get('role', 'consumer')}\t{entry['root']}")
 
 
@@ -1715,7 +1800,7 @@ def context(name: str) -> int:
     entry = entries.get(name)
     if type(entry) is not dict or type(entry.get("root")) is not str:
         raise ManagerError(f"Unknown local project: {name}")
-    root = Path(entry["root"]).expanduser().resolve()
+    root = entry["resolved_root"]
     command = root / "scripts" / "ai-context.sh"
     if not command.is_file():
         raise ManagerError(f"Project context command is missing: {command}")
@@ -1734,7 +1819,12 @@ def doctor(target: Path, *, readiness: bool = False) -> int:
                 if fs.transaction_record_exists():
                     raise ManagerError("Pending Agent+ transaction; run recover --target")
                 manifest = _manifest(fs)
-                _validate_adoption(fs, adoption, manifest, execute_startup_check=True)
+                _validate_adoption(fs, adoption, manifest, execute_startup_check=not readiness)
+                if readiness:
+                    result = subprocess.run([str(fs.target_path / "scripts/ai-context.sh")], cwd=fs.target_path,
+                                            stdout=subprocess.DEVNULL, check=False)
+                    if result.returncode:
+                        return result.returncode
             print(f"Agent+ doctor: PASS ({fs.target_path}) [legacy-adopted]")
             return 0
 

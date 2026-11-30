@@ -35,14 +35,29 @@ npx skills@latest add traftonobrien/agent-plus --skill=editorial-pass
 The skill includes pinned source citations and preserved MIT notices for `no-ai-slop`, `Slopbeth`,
 and `anti-slop`. It does not claim authorship detection or impose universal punctuation bans.
 
-Install the sync skill when this project must check or update its Agent+ controls:
+Once installed, `$agent-plus-sync` responds to an ordinary request such as “Bring the core
+workspaces in line with the current reviewed release and shared guides. Apply compatible updates
+and report exceptions.” For an audit, ask which named projects are current. An update request
+covers compatible routine steps for the chosen targets. The procedure resolves the reviewed
+release to its exact official tag and commit before changes.
+
+For shared use across Codex projects, copy the existing skill from the clean reviewed checkout
+after publication. Set the destination to the global skills directory for the active profile.
+Inspect any existing skill copy for local edits or links before replacing its files.
 
 ```sh
-npx skills@latest add traftonobrien/agent-plus --skill=agent-plus-sync
+shared_skills="$HOME/.codex/skills"
+mkdir -p "$shared_skills"
+cp -R ./skills/agent-plus-sync "$shared_skills/"
+diff -r ./skills/agent-plus-sync "$shared_skills/agent-plus-sync"
 ```
 
-Run `$agent-plus-sync` in `audit` mode first. It requires an exact official release tag and explicit
-authorization before it calls the transactional upgrade command.
+Use a supplied project root directly. Registry roots must be absolute after home expansion.
+Repeated keys and relative roots block the registry. The list shows each existing workspace directory once under its first sorted alias, including aliases
+that differ only in case on a case-insensitive volume. Missing roots use their resolved path. Every registered alias remains available to the context command. Use `projects` in the private registry workspace only for names or groups that need lookup. Run lifecycle commands for
+each ordinary managed target from the separate release checkout. Follow local guidance for
+guide-only, adapted and held targets. The [sync procedure](../skills/agent-plus-sync/SKILL.md)
+includes preservation, per-target results and active-session rereads.
 
 Install the optional outcome-audit skill when the project needs prospective workflow measures or a
 sanitized receipt for private evidence:
@@ -95,9 +110,9 @@ supported.
 ## Verify the new project
 
 ```sh
-cd "/absolute/path/to/baseball-project"
-"/absolute/path/to/agent-plus/scripts/agent-plus" doctor --target .
-scripts/ai-context.sh
+cd "/absolute/path/to/baseball-project" &&
+  "/absolute/path/to/agent-plus/scripts/agent-plus" doctor --target . &&
+  scripts/ai-context.sh
 ```
 
 ## Resume and finish work
@@ -128,12 +143,25 @@ managed instructions; a package update does not rewrite their project-owned hand
 Use `$agent-plus-sync` for the guided audit, authorization, update, and verification workflow. The
 commands below are the underlying deterministic interface.
 
-Run these commands from the cloned Agent+ repository:
+From the clean selected release, inspect the explicit target:
 
 ```sh
 scripts/agent-plus status --target "/absolute/path/to/baseball-project"
+```
+
+Read the result. `AGENT_PLUS_CURRENT` needs no upgrade. For `UPDATE_AVAILABLE` (exit 3),
+complete the sync audit and preservation checks. If the target is eligible and its update is
+authorized, run one transaction:
+
+```sh
 scripts/agent-plus upgrade --target "/absolute/path/to/baseball-project"
-# If an upgrade reports an interrupted transaction:
+```
+
+Verify a successful upgrade against the same release. On failure, stop the attempt and report
+the error and any durable journal. Recovery is a separate action. For an existing pending
+journal, run the following command only under a separate recovery authorization:
+
+```sh
 scripts/agent-plus recover --target "/absolute/path/to/baseball-project"
 ```
 
@@ -143,9 +171,15 @@ A same-version upgrade can still apply managed package changes.
 
 The installation manifest records one exact managed-set identity. An upgrade stops when a managed
 file or required executable mode changed locally. It also stops before overwriting an unmanaged
-destination. Managed-set upgrades can add files but cannot remove them. If an upgrade is interrupted,
-Agent+ restores the prior files and removes only candidate files that the transaction created.
-Use the single `recover` route to restore the prior managed state.
+destination. Managed-set upgrades can add files but cannot remove them. Recovery restores prior
+managed files after checking the entire restore set. Unpublished files at their prior bytes stay in place.
+Restoring candidate bytes requires journal progress that could have reached that path and the exact
+transaction-owned replacement object. An owner edit or missing ownership proof keeps recovery pending.
+For a new file, recovery checks its transaction-owned hard link before removal. If an older journal
+cannot prove ownership, preserve the destination and reconcile it before retrying. After a verified
+commit or restore, recovery can finish interrupted cleanup and reports which installation it kept.
+The Agent+ lock coordinates lifecycle commands. An external writer can still race the final
+filesystem check and replacement.
 Agent+ never replaces project-owned memory, planning state, research records, data, or the
 engineering boundary ledger.
 

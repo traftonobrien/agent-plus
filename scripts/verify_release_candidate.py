@@ -39,6 +39,10 @@ STATIC_FILES = (
     "scripts/verify_release_candidate.py",
 )
 RUFF_FILES = STATIC_FILES + (
+    "scripts/project-work",
+    "tests/test_project_work.py",
+    "examples/first_build.py",
+    "tests/test_first_run.py",
     "scripts/agent_plus_init_commit.py",
     "tests/test_agent_plus_lifecycle.py",
     "tests/test_agent_plus_legacy_adoption.py",

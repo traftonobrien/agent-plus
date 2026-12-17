@@ -91,6 +91,13 @@ tests/test_interface_consumer_guard.py
 tests/test_release_candidate_verifier.py
 tests/test_editorial_pass.py
 tests/test_workflow_defaults.py
+scripts/project-work
+tests/test_project_work.py
+docs/project-work.md
+docs/first-run.md
+examples/first_build.py
+tests/test_first_run.py
+docs/releases/0.6.0.md
 tests/test_astra_workspace.py
 docs/astra-workspace-tuning.md
 docs/astra-host-setup.md
@@ -108,6 +115,8 @@ printf '%s\n' "$required_files" | while IFS= read -r file; do
   [ -z "$file" ] && continue
   [ -f "$file" ] || { printf 'Missing required file: %s\n' "$file" >&2; exit 1; }
 done
+
+test -x scripts/project-work || { echo 'Missing executable project-work' >&2; exit 1; }
 
 for script in scripts/*.sh bootstrap/base/scripts/*.sh; do
   sh -n "$script"

@@ -1,12 +1,13 @@
 # Bootstrap a Baseball Project
 
-Use the initializer only in a project directory you control. It creates a local Agent+ control plane. It never copies SECOND LOOK data, plans, evidence, or state.
+For a practice run, [try a synthetic build](first-run.md). Use the initializer in an existing directory you control. Start with an empty folder. For a project with existing Agent+ controls, check status and follow the applicable upgrade or adoption route.
 
 ## Create a project control plane
 
+Use the distribution checkout you intend to install. For the public default branch, run `git clone https://github.com/traftonobrien/agent-plus.git` and `cd agent-plus`. A draft feature requires the checkout that contains it.
+
 ```sh
-git clone https://github.com/traftonobrien/agent-plus.git
-cd agent-plus
+# Run from the distribution checkout. Replace the path with your existing folder.
 scripts/agent-plus init \
   --target "/absolute/path/to/baseball-project" \
   --profile research \
@@ -14,7 +15,7 @@ scripts/agent-plus init \
   --github-actions
 ```
 
-Profiles are `research`, `product`, and `scouting`.
+[Choose a profile](first-run.md#choose-one-profile) before initialization. Omit `--github-actions` for local-only setup. Run status and doctor against the same target, then open that project and [start the first chat](first-run.md#hand-the-idea-to-your-chat). Optional skills below can be added later.
 
 Install the discovery skill when the project may begin with an unclear idea:
 

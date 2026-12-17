@@ -1,67 +1,45 @@
 ---
 name: agent-plus-tiered-model-router
-description: Choose bounded Agent+ model roles for an authorized formal chain. Not mandatory paperwork for routine maintenance.
+description: Assign independent build and research work in Agent+. Choose worker effort, divide ownership and integrate results.
 ---
 
-# Tiered Model Router
+# Dispatch work
 
 ## Trigger
 
-Use before assigning model roles in an authorized formal chain. Routine reversible work uses
-the lightweight route in `AGENTS.md` and needs no complete task packet or worker.
+Use when independent deliverables justify delegation. Keep small fixes local.
 
 ## Purpose
 
-Choose the lowest authority and cost that can safely close the task uncertainty.
+Give each worker a usable assignment. The chat owns the combined result.
 
 ## Required inputs
 
-- Decision, uncertainty, and stop condition.
-- Allowed files, tools, and network rule.
-- Context, time, and attempt budget.
-- Acceptance check and required role separation.
-- Orchestration mode: `quick`, `standard`, `deep`, or `scientific/live`.
-- Exact model, reasoning level, authorization scope, ownership map, and chain stages.
-- Concurrency, tool/context budgets, reserve use, checkpoint interval, overnight setting, evaluator
-  commands, and fresh verifier contract.
+Read the goal, constraints and project root AI_WORKFLOW.md#direct-model-delegation.
+Use the existing essential task packet and registered boundary for formal work.
 
 ## Allowed actions
 
-- Route to deterministic tooling, reversible assistance, bounded implementation, or fresh review.
-- Put the bounded work order and routing rationale in the existing formal task packet. Send a separate worker brief only when needed, referencing that packet without copying live authority values.
-- Apply the workflow's registered boundary and stop rule. A two-failure simplification rule does not authorize a second attempt after a first-error or reviewer BLOCK.
-- Use the higher-capacity mode table in `AI_WORKFLOW.md` without expanding authority, context,
-  retries, reviewer count, or owner authorization.
-- Parallelize only independent exploration; keep one writer per repository and all later stages
-  sequential.
+Select the role and effort, then give only the needed context and budget.
+
+> Build the filter component against the agreed query. Own the component and its tests.
+> Check empty and combined filters. Stop if the interface needs to change.
+
+For research, assign approved sources and unique identifiers.
 
 ## Required outputs
 
-- Tier, exact tool or model, rationale, allowed inputs and acceptance check in the existing formal task packet. These are fields, not separate document requirements.
-- Escalation or BLOCK when no safe route exists.
-- A complete task packet using the required fields in `.planning/templates/ESSENTIAL-TASK.md`.
-- A frozen evidence handoff before the exclusive maker and an independent verifier contract at the
-  promotion boundary. Reference retained evidence in the existing dossier and provide the bounded
-  independent review view without duplicating its source records or passing the maker transcript.
+Return changed paths or evidence, check results and unresolved exceptions.
 
 ## Acceptance checks
 
-- The route names a real decision.
-- The worker cannot certify its own result.
-- PASS and BLOCK lead to different next actions.
-- The selected mode's worker, writer, context, time, and authorization limits are met.
-- The evaluator is deterministic, and the fresh verifier sees the contract, artifact, receipts, and
-  attack matrix rather than the maker transcript.
+Verify coverage and integrated behavior. Keep fresh review independent.
 
 ## Handoff requirements
 
-Record the resolved route, result, evidence reference, and next owner.
+Freeze evidence before formal making. Record the result and next owner once.
 
 ## Explicit limits
 
-Do not allow silent fallback, recursive spawn, overlapping writes, or more than three workers. Do not
-give a model more data or authority than the work order allows. Use deterministic tools for
-routine search or counts. Preserve the owner-selected runtime model and reasoning effort. Apply the formal evaluator small-correction rule in `AI_WORKFLOW.md` where eligible.
-Stop on maker, substantive evaluator, or reviewer `BLOCK`; never auto-repair after a
-reviewer `BLOCK`. Scientific/live work remains first-error and requires human owner authorization
-before data access, live execution, or promotion.
+Respect pins, stage order, ownership and permissions. Follow AI_WORKFLOW.md#engineering-closure-and-review
+for stops and narrow documentation corrections. Never certify your own work.

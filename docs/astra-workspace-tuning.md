@@ -14,26 +14,17 @@ instruction precedence and loading. Guidance was checked on 2026-09-04.
 
 ## Effective behavior
 
-- Complete authorized work with the smallest adequate check and all required boundary checks.
-- Resolve routine uncertainty from accessible evidence; ask when the missing answer changes the result.
-- Keep authorization scoped. An outline does not authorize implementation; implementation does not authorize release.
-- Treat new messages as steering. Preserve completed work and resume after answering side questions.
-- Explain any skill-caused pause with its exact source and applicable instruction.
-
-`AGENTS.md` owns task classification. `AI_WORKFLOW.md` owns model routes, formal stages, and budgets.
-`ESSENTIAL_WORK_PROTOCOL.md` owns necessity, correction, and verification rules. Output policy owns
-writing. Current state belongs in hot memory; past evidence remains in the planning history.
+[Project instructions](../AGENTS.md#task-applicability) own task classification and initiative.
+Follow the [essential protocol](../ESSENTIAL_WORK_PROTOCOL.md) for verification and the
+[output policy](../AI_AGENT_OUTPUT_POLICY.md) for communication.
 
 ## Startup and discovery
 
-`scripts/ai-context.sh` validates the existing startup seam and reads complete current records.
-It emits instructions, output policy, memory, state, and explicit references to binding procedures.
-Read the essential protocol for implementation; read the workflow for formal orchestration or model
-assignment. Neither a reference nor omitted historical output makes a policy optional.
-
-Do not truncate records at an arbitrary line number. Keep hot memory short and move superseded state
-to an explicitly historical artifact. Preserve evidence bytes and unresolved holds. Consumer state
-is project-owned and is never rewritten by a canonical update.
+Follow [startup](../AGENTS.md#start-here). The full command prints instructions, output policy,
+current memory, state and procedure references. With `--instructions-loaded` the caller confirms
+the host already supplied the current AGENTS.md. All required files still undergo validation.
+Keep active limits and restart details above the history boundary. Never truncate by line count
+or rewrite consumer state on an upstream update.
 
 The canonical and bootstrap startup scripts share identical bytes. Optional memory/state remain
 optional on the legacy route. A missing or unsafe required file prevents context output.
@@ -44,13 +35,9 @@ Optional skill installation in consumers remains a separate release-pinned opera
 
 ## Model and runtime settings
 
-The owner-selected model has priority. The initial Codex tuning baseline is `gpt-6-astra` with high
-reasoning. The host configuration already selected it. Lower-cost worker models keep their assigned
-roles. A Claude session uses its selected Claude model. No rule silently changes a runtime model.
-
-The default is zero delegated workers without authorization. Authorized work uses only useful
-independent workers, one writer, and a fresh reviewer at the required boundary. Budgets are ceilings.
-Do not spend capacity to satisfy a worker count or test count.
+Use [direct model delegation](../AI_WORKFLOW.md#direct-model-delegation) for the controller,
+worker selection and ownership. Follow the workflow's session limits and required review.
+Historical model choices describe the original tuning exercise.
 
 Record deliberately retrieved task context separately from runtime-injected instructions, cached
 input, and accumulated tokens. Do not estimate exact usage from bytes. Native compaction and durable

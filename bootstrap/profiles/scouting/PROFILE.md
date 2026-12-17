@@ -1,5 +1,15 @@
 # Scouting Profile
 
+## Synthetic first task
+
+**Write an observation note**
+
+> Use this fictional observation log only. On June 1, an observer saw six fastballs and four sliders in ten pitches. On June 8, the video was unavailable. Write two sentences separating what the observer saw from what remains unknown.
+
+**Check**. Date the ten-pitch observation. Mark June 8 as unobserved. Avoid a trend or talent projection. Leave the next viewing priority to the scout.
+
+Use this exercise only when requested. It does not authorize real inputs, scientific claims or publication.
+
 ## Required gates
 
 1. Source provenance and observation scope.

@@ -19,32 +19,41 @@ Use deterministic tools first. Give AI systems narrow, reviewable assignments. H
 
 Classify work through the Task applicability rules in `AGENTS.md`. A routine task does not become
 a formal engineering chain merely because the controller edits a file or runs a deterministic check.
-Use the owner-selected runtime model. For Astra, record `gpt-6-astra` and preserve effective reasoning
-effort. High is the initial tuning baseline, not a claim that it is optimal for every task.
-Compare lower effort on representative tasks before changing that baseline. Never use unsupported
-`none` or `minimal` effort for Astra. Do not silently change models or fallback routes.
+Use the owner-selected runtime model. Preserve its identifier and reasoning effort.
 
 ## Direct model delegation
 
-Delegate only when the owner requests it or applicable project instructions explicitly require an
-independent role. The controller owns task splitting, boundaries, progress, synthesis, and the result.
-Prefer Luna High for bounded routine workers and Luna xhigh for complex workers or fresh engineering
-review when available. These are worker preferences, not requirements. If a preferred worker model
-is unavailable and no exact model is pinned, select an available model suited to the bounded role
-without another owner prompt. Record the actual model, reasoning effort and reason before launch.
-Keep the controller's selected model and reasoning effort unchanged.
-Each task names its exact model, deliverable, ownership, permitted inputs, stop condition, and budget.
-Pass only needed context. A fresh verifier receives the contract, changed artifact, deterministic
-evidence, and attack matrix, not the maker transcript. The maker cannot certify its own work.
+The chat controls the work and integrates the result. Workers never delegate. Use direct subagents automatically for independent builds and research. Respect solo requests, narrower project rules and all source, execution and release limits. Keep quick fixes, shared decisions and tightly coupled work in the chat.
 
-Parallelize independent read-only exploration only when it can improve the named outcome. Use at
-most three workers, one writer per repository, no overlapping writes, and no recursive spawn.
-The default is zero workers without delegation authority. Once authorized, use only the workers
-needed, commonly one or two; worker limits are ceilings, not mandatory staffing.
-An exact model explicitly required by the owner or a frozen task remains binding. If it is
-unavailable, report the missing capability and BLOCK only that delegated stage. Continue independent
-authorized work where possible. Choosing an available default before launch does not grant a retry
-after a failed attempt or change scientific, live, review or release controls.
+### Choose by judgment
+
+Use deterministic tools for defined operations. Duration alone never justifies a stronger model. Start with Sol for work requiring thought. These are worker preferences, not requirements.
+
+| Work | Worker | Effort |
+| --- | --- | --- |
+| Repeated decisions under clear rules, such as matching approved box scores to games | gpt-6-luna | high |
+| Typical components, tests, fixes and focused research | gpt-6.2-sol | medium |
+| Substantial implementation, difficult debugging within a known design, synthesis across sources | gpt-6.2-sol | high |
+| Major planning, workflow design, model assumptions and architecture spanning systems | gpt-6.3-astra | high |
+| Primarily visual browser inspection | gpt-6.1-terra | medium |
+
+Keep the selected controller. Check current availability and supported effort. Choose an available fit without another owner prompt or inherit when appropriate. An exact model explicitly required by the owner or a frozen task remains binding. If unavailable, BLOCK only that assignment. Disclose substitutions and record formal choices before launch. Reassignment does not grant a retry.
+
+### Run the build
+
+1. **Frame.** For a rough idea, restate the goal and the decision it supports. Resolve only ambiguity that changes the result. Agree on shared interfaces, examples and checks before splitting work.
+2. **Assign.** Keep the critical path moving locally. Send a minimal brief with the deliverable, allowed inputs, exclusive scope, check, budget and stop condition. Isolate writes across chats. Give each file, generated output and shared resource one writer. Keep shared contracts, dependencies and integration with the controller. Serialize uncertain ownership.
+3. **Scale.** Use the smallest useful wave, up to 100 concurrent workers per chat within runtime, mode, budget and integration limits. For repeated work, verify one representative batch first. Divide by stable IDs. Reconcile missing, duplicate and ambiguous items against the input list before combining results.
+4. **Resolve.** Workers return the artifact or source references, check result and unresolved exceptions. Keep completed work. Send only the unresolved decision to a stronger model when justified and permitted. Stop dependent work at an unsafe boundary. For consequential assumptions, give an independent challenger one falsifiable question and request a counterexample or test.
+5. **Integrate.** Check combined behavior against the original goal. Report the result, limits and any decision still owned by the user. A challenger cannot certify the work or replace fresh review.
+
+For concurrent edits or resumable batches, use `project-work` when installed. The controller runs
+`list` and `status NAME` from the project root. Submit `plan NAME` as a JSON object on stdin keyed by task ID.
+Give each task a goal, check and optional arrays of needs (task IDs), context (approved short text files),
+inputs (other file references) and writes (exclusive output files). Claim ready tasks with `next NAME --limit N`.
+Keep tickets private. Dispatch only the brief. After checking the artifact, record `finish NAME ID TICKET RESULT`.
+Release stopped work with `release NAME ID TICKET`. Inspect conflicts and stale work before continuing.
+Include the controller's shared edits. This coordinates participating chats only. Preserve all project gates.
 
 ## Bounded session modes
 
@@ -54,15 +63,13 @@ reviewer count, or the human owner's decision rights. Select one mode in a forma
 | Mode | Route | Total wall-time budget |
 | --- | --- | ---: |
 | `quick` | Selected controller; focused deterministic check; optional authorized worker; fresh review at promotion. | 45 minutes |
-| `standard` (default) | Selected controller; authorized independent exploration if useful; exclusive maker; deterministic evaluator; one fresh reviewer at the required boundary. | 90 minutes |
-| `deep` | Selected controller; up to three authorized read-only explorers; one maker; deterministic evaluator; one fresh independent reviewer. | 120 minutes |
+| `standard` (default) | Selected controller; direct delegation as useful; one maker per isolated deliverable; deterministic evaluator; one fresh reviewer at the required boundary. | 90 minutes |
+| `deep` | Selected controller; independent research or builds in bounded waves; one maker per isolated deliverable; deterministic evaluator; one fresh independent reviewer. | 120 minutes |
 | `scientific/live` | At most two authorized readiness explorers; zero parallel workers during live execution; deterministic metrics; independent scientific review; human authorization for data, execution, or promotion. | Task-specific owner budget |
 
 An owner command may authorize one engineering-only chain: plan → independent explorers → frozen
-evidence handoff → exclusive maker → deterministic evaluator → fresh reviewer → controller synthesis. After
-exploration, stages are sequential. The reviewer receives the contract, artifact, deterministic
-receipts, and attack matrix, not the maker transcript. Stop on a maker or reviewer `BLOCK`; do not
-auto-repair after a reviewer `BLOCK`. Handle an eligible mechanical evaluator finding through the
+evidence handoff → maker stage → deterministic evaluator → fresh reviewer → controller synthesis. Stages run sequentially. Within exploration or making, independent workers share the stage budget and must finish before handoff. The controller integrates in the maker stage. The reviewer receives the contract, artifact, deterministic
+receipts, and attack matrix, not the maker transcript. Stop on a maker or reviewer `BLOCK`. Follow [engineering closure](#engineering-closure-and-review) for any subsequent work. Handle an eligible mechanical evaluator finding through the
 single small-correction rule below; otherwise stop on evaluator `BLOCK` too.
 
 Use one bounded wait per stage. For a multi-stage chain, keep one `.agent-plus/active-chain.json` routing capsule. It contains the
@@ -110,6 +117,15 @@ allowance cannot reclassify, erase, or repair a governed attempt failure.
 For routine reversible work, keep momentum through small, obvious mechanical defects. Fix the
 localized issue, run the smallest check that proves the path still works, and continue the same
 bounded task. Do not create a formal stop, review, or new artifact for each minor correction.
+
+Before freezing an engineering change, check affected callers, instructions, examples and tests together.
+In Agent+ itself, run the workflow defaults and Astra workspace suites for routing changes.
+Fix stale links, mirrors and unambiguous wording drift in the same assignment and recheck them.
+Keep the original acceptance criteria. No new contract or owner prompt is needed for those edits.
+
+A reviewer can report a cosmetic issue as a note when every required check passes and behavior,
+meaning and authority are unchanged. A failed requirement or conflicting operational instruction
+still blocks promotion. Never reclassify an issued BLOCK or edit frozen evidence under this rule.
 
 Escalate only when the defect is ambiguous, two adjacent failures appear at the same boundary, or
 the task reaches scientific meaning, real-data access, authority, promotion, release, or reviewer
@@ -200,10 +216,32 @@ destructive, and irreversible work stops at the first invalid condition. An engi
 blocks promotion at the first defect but continues read-only attacks across its named boundary so
 one repair packet contains the complete reachable defect class.
 
-The first engineering `BLOCK` requires an expanded consolidated attack matrix and one bundled repair plan.
-This specifies the required evidence and repair scope, not authority to restart. A reviewer BLOCK
-ends the current chain. New explicit owner authorization is required before a repair maker starts.
-The single eligible deterministic-evaluator correction remains the exception described above.
+The first engineering `BLOCK` requires an expanded attack matrix and one bundled repair plan.
+A reviewer BLOCK ends the chain. Record it before any new work. The reviewer cannot authorize repair.
+Require new explicit owner authorization except for the narrow standing instruction below.
+The separate deterministic evaluator correction remains unchanged.
+
+### Mechanical documentation correction
+
+Only an explicit standing owner instruction permits this route. Check the current owner’s instructions for the grant.
+This package grants no authority by itself. Respect any narrower stop or budget.
+
+Only after the first recorded engineering BLOCK at an interface, issued by a reviewer, the controller may start one bounded correction without
+asking again only when **every** finding is mechanical documentation drift. Examples include
+restoring required headings, repairing a link to an already specified target or matching a mirror
+to unchanged approved text. The intended result must be uniquely determined by existing evidence.
+
+Exclude ambiguous or mixed findings, conflicting operational rules, changes to meaning, behavior,
+permissions, executable code, tests, guard logic or acceptance criteria, scientific or live work,
+publication and release. Never alter frozen evidence or waive a failed check.
+
+Keep the original contract and dossier. Record the prior verdict, exact delta and affected callers.
+Honor ledger admission and stage limits for the correction. Recheck affected paths and packaging,
+then obtain a fresh independent PASS on the integrated result before installation. Stop for owner
+direction if any check fails, review is unavailable or another defect appears. Never repeat this route.
+
+### Repeated failures
+
 A second `BLOCK` at the same interface triggers architecture simplification, not another local
 patch. Remove unnecessary input freedom and prefer a constrained interface that makes invalid
 states impossible. Then use one deterministic receipt and one fresh integrated review.

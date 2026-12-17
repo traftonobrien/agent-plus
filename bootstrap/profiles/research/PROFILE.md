@@ -1,5 +1,15 @@
 # Research Profile
 
+## Synthetic first task
+
+**Plan a pitch mix comparison**
+
+> Draft a descriptive comparison plan in chat. Synthetic outing A has six fastballs and four sliders. B has no recorded pitches. Define the eligible pitches and what would make a comparison impossible. Stop before fitting a model or making a player claim.
+
+**Check**. The unit is a recorded pitch within an outing. A has ten pitches. B has no denominator. Defer the difference and flag whether the missing outing reflects incomplete coverage. Ask which outings the analyst would include.
+
+Use this exercise only when requested. It does not authorize real inputs, scientific claims or publication.
+
 ## Required gates
 
 1. Source provenance and population coverage.

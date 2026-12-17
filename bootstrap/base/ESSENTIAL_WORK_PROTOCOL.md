@@ -4,20 +4,29 @@ Agent+ seeks the minimum sufficient evidence for a real decision.
 
 ## Applicability
 
-Use the task classification in `AGENTS.md`. A read-only answer or routine reversible maintenance
-does not require a formal packet, independent worker, or research contract. A change to shared
-controls, shared interfaces, scientific meaning, authority, or promotion uses the formal route.
-Routine autonomy never changes a scientific or release boundary.
+Classify work in [AGENTS.md](AGENTS.md#task-applicability). Read-only answers and routine reversible
+work need no formal packet, independent worker or research contract. Shared controls, shared interfaces,
+substantive engineering, scientific meaning, authority changes and promotion use the formal route.
+Completion never clears permissions, holds or required evidence.
 
-| Work | Minimum record |
+## Ordinary builds
+
+Keep the brief in the existing conversation or task. Skip fields already clear from context.
+The controller fills gaps from available evidence and owns integration. Do not ask the user to fill a form.
+
+| Question | Record only what matters |
 | --- | --- |
-| Ordinary | Use the existing task route for the result and focused check. Update the handoff only when restart state changes. No separate receipt by default. |
-| Substantial | Use the applicable contract, task packet and controls for shared interfaces, scientific work or promotion. Keep evidence once in its owning artifact. |
-| Completed | Keep one short current handoff pointing to final outputs and retained evidence. Close finished execution steps. Retire obsolete files only after checking callers and preservation requirements. |
+| Goal | What should someone be able to do? |
+| Scope | What changes and what stays fixed? |
+| Ownership | Who owns independent pieces, if any? |
+| Check | How will we demonstrate the requested behavior? |
+| Result | What changed, what passed and what remains uncertain? |
 
-Completed is a lifecycle state, not a lower evidence tier. Completion does not clear source,
-scientific or publication limits. Do not create a new report for every check or copy the same
-result into multiple records. Required exact history and unique evidence remain preserved.
+A small change can fit in one line. For example, “Fixed keyboard focus in the filter. The keyboard
+test passed and the query stayed unchanged.” Keep file, command and result together. Update the
+existing handoff only when restart state changes. If the work crosses a formal boundary, stop there
+and use the applicable controls before proceeding. Reuse settled decisions and reference existing
+evidence once. Preserve history and check callers before retiring any record.
 
 ## Necessity card
 

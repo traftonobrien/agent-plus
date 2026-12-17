@@ -4,14 +4,10 @@ Route work by the authority it needs, not by which model is available. Use the l
 
 ![Routing work by authority](../assets/routing-work-by-authority.png)
 
-| Tier | Typical work | Evidence rule | Prohibited authority |
-| --- | --- | --- | --- |
-| 0: deterministic | Search, parse, count, hash, test, score. | Tool output is recorded. | Narrative scientific judgment. |
-| 1: reversible assistance | Extraction, classification, summaries, draft logs. | A human or test checks the result. | Certification, promotion, or unchecked mutation. |
-| 2: bounded implementation | Approved code and integration work. | Narrow acceptance checks are required. | Self-certification. |
-| 3: independent review | Leakage, hard design, adversarial review. | Fresh review of changed evidence is required. | Replacing deterministic evidence or human ownership. |
+Use the [routing matrix](../AI_WORKFLOW.md#routing-matrix) to select the level of authority.
+For [ordinary builds](../ESSENTIAL_WORK_PROTOCOL.md#ordinary-builds) keep the task and check together.
 
-Formal work orders name their files, inputs, owner, model or tool, time budget, attempt limit, stop condition, and acceptance check. Ordinary work uses the existing task and focused check. Silent model fallback is not allowed.
+For overlapping work, see [coordinating a build](project-work.md).
 
 ## Optional skill routes
 
@@ -30,43 +26,19 @@ Select the procedure for the requested action, not a sequence of all skills. Ins
 | Audit or upgrade an installed project | [agent-plus-sync](../skills/agent-plus-sync/SKILL.md) |
 | Investigate a measured workflow question | [agent-plus-model-review](../skills/model-review/SKILL.md) |
 | Measure prospective workflow outcomes | [outcome-audit](../skills/outcome-audit/SKILL.md) |
-| Assign roles in an authorized formal chain | [agent-plus-tiered-model-router](../skills/tiered-model-router/SKILL.md) |
+| Divide build and research work | [agent-plus-tiered-model-router](../skills/tiered-model-router/SKILL.md) |
 
-Use existing project procedures for coding and code review. No coding skill suite, Brain export,
-usage audit or new handoff file is a default requirement. Synthetic plans and sample receipts
-demonstrate controls. They do not assign current work or replace the active task's record.
+Use project coding procedures. Synthetic examples do not assign work.
 
 ## Session modes and model selection
 
-Use the task classification in [AGENTS.md](../AGENTS.md). Routine reversible maintenance uses a
-focused check and local result. Formal engineering and scientific work follow the binding
-[workflow](../AI_WORKFLOW.md) and [essential protocol](../ESSENTIAL_WORK_PROTOCOL.md).
+- [Direct model delegation](../AI_WORKFLOW.md#direct-model-delegation) covers worker selection and integration.
+- [Session modes](../AI_WORKFLOW.md#bounded-session-modes) and [capacity](../AI_WORKFLOW.md#capacity-and-context-limits) bound each assignment.
+- [Engineering closure](../AI_WORKFLOW.md#engineering-closure-and-review) governs findings and recovery.
+- [Unattended execution](../AI_WORKFLOW.md#unattended-execution) governs background runs.
 
-The workflow owns the mode table, budgets, controller selection, worker routes, and correction
-limits. This page does not duplicate those values. Select the owner-requested runtime model.
-For an Astra-selected session, use GPT-6 Astra and retain effective reasoning effort as the baseline.
-Do not relabel historical Sol or Luna evidence. Compare changes before claiming improved performance.
-
-Delegation requires owner authorization or an explicitly required independent project role.
-Use only needed workers. Independent exploration may run in parallel; writes and dependent stages
-remain sequential. A fresh reviewer receives the contract, artifact, and evidence, not maker history.
-The formal evaluator has one narrowly eligible mechanical correction. Reviewer BLOCK stops the chain.
-
-Use one active-chain capsule with live authority references for a multi-stage chain. Preserve
-completed capsules as historical evidence before starting a different authorized chain.
-Unattended execution retains one authorized launch, process-written evidence, zero AI polling,
-and one result check after return. Native async tools do not expand that authorization.
-
-Measure retrieved task context separately from injected instructions, cached input, and cumulative
-usage. Prefer complete small current records and referenced procedures to arbitrary truncation.
-Use a durable handoff at a clean task or review boundary. A new session does not invalidate evidence.
-
-The Guard v2 closed schema, maker/evaluator/verifier separation, two-BLOCK architecture reset,
-first-error scientific/live behavior, deterministic outcome metrics, and human owner decision remain
-unchanged.
-
-A reviewed closed-interface recovery remains the default for its failure class. Removed caller
-choices stay removed until a new necessity card proves a named consumer and acceptance boundary.
+Keep historical model identities. A new session does not invalidate evidence. Reopen removed
+choices only through a new necessity card proving a named consumer and acceptance boundary.
 
 Before an expensive pipeline target runs, inspect the exact dependency graph. Reuse current costly
 ancestors and execute the smallest named target that reaches the decision endpoint. A downstream

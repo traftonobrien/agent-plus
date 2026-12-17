@@ -10,6 +10,69 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class WorkflowDefaultTests(unittest.TestCase):
+    def test_delegation_has_one_project_route(self) -> None:
+        guides = (
+            "AGENTS.md", "bootstrap/base/AGENTS.md", "CLAUDE.md", "bootstrap/base/CLAUDE.md",
+            "docs/astra-workspace-tuning.md", "docs/routing-work-by-authority.md",
+            "skills/tiered-model-router/SKILL.md",
+            ".agents/skills/agent-plus-tiered-model-router/SKILL.md",
+        )
+        for relative in guides:
+            guide = (ROOT / relative).read_text(encoding="utf-8")
+            self.assertIn("AI_WORKFLOW.md#direct-model-delegation", guide, relative)
+            for stale in ("one writer", "three workers"):
+                self.assertNotIn(stale, " ".join(guide.lower().split()), relative)
+
+        guide_paths = {ROOT / relative for relative in guides}
+        for path in sorted(guide_paths | set((ROOT / "docs").glob("*.md"))):
+            guide = " ".join(path.read_text(encoding="utf-8").lower().split())
+            for stale in (
+                r"\bexclusive maker\b",
+                r"\b(?:one|single)[ -](?:writer|maker) per (?:repository|repo|workspace|project)\b",
+                r"\bzero delegated workers\b",
+                r"\bhard maximum(?: of)? (?:three|3) workers\b",
+                r"\bexploration is the only parallel stage\b",
+                r"\bwrites and dependent stages remain sequential\b",
+                r"\bluna[ /]xhigh (?:maker|explorers?|reviewer)\b",
+            ):
+                self.assertNotRegex(guide, stale, str(path.relative_to(ROOT)))
+        workflow = (ROOT / "AI_WORKFLOW.md").read_text(encoding="utf-8")
+        self.assertIn("## Direct model delegation", workflow)
+        self.assertIn("Workers never delegate", workflow)
+        self.assertIn("zero parallel workers during live execution", workflow)
+
+    def test_delegation_table_lists_each_worker_effort_once(self) -> None:
+        workflow = (ROOT / "AI_WORKFLOW.md").read_text(encoding="utf-8")
+        heading = "## Direct model delegation\n"
+        self.assertEqual(workflow.count(heading), 1)
+        section = workflow.split(heading)[1].split("\n## ", 1)[0]
+        rows = [line for line in section.splitlines() if line.startswith("|")]
+        self.assertEqual(rows[:2], ["| Work | Worker | Effort |", "| --- | --- | --- |"])
+        pairs = []
+        for row in rows[2:]:
+            work, worker, effort = (cell.strip() for cell in row.strip("|").split("|"))
+            self.assertTrue(work, row)
+            pairs.append((worker, effort))
+        self.assertCountEqual(pairs, [
+            ("gpt-6-luna", "high"),
+            ("gpt-6.2-sol", "medium"),
+            ("gpt-6.2-sol", "high"),
+            ("gpt-6.3-astra", "high"),
+            ("gpt-6.1-terra", "medium"),
+        ])
+
+    def test_documentation_correction_requires_separate_owner_authority(self) -> None:
+        for root in (ROOT, ROOT / "bootstrap/base"):
+            workflow = (root / "AI_WORKFLOW.md").read_text()
+            section = workflow.split("### Mechanical documentation correction", 1)[1].split("\n### ", 1)[0]
+            for rule in ("explicit standing owner instruction", "first recorded engineering BLOCK",
+                         "fresh independent PASS", "Never repeat this route"):
+                self.assertIn(rule, section)
+            for name in ("AGENTS.md", "CLAUDE.md"):
+                profile = (root / name).read_text()
+                self.assertIn("AI_WORKFLOW.md#engineering-closure-and-review", profile)
+                self.assertNotIn("owner authorizes one mechanical", profile)
+
     def test_canonical_and_bootstrap_controls_match(self) -> None:
         for relative in (
             "AGENTS.md",

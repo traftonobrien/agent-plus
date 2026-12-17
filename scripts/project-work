@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""Local, cooperative scheduling for controller chats. Never runs a task or a check."""
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+import stat
+import sys
+import unicodedata
+from graphlib import TopologicalSorter
+from pathlib import Path
+
+ROOT = Path.cwd()
+STORE = Path.home() / ".local/state/agent-plus"
+TEXT_LIMIT = 16384
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def unique(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), "duplicate JSON key")
+    return result
+
+
+def identifier(value):
+    require(isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}", value),
+            "use a short task or plan name without spaces")
+
+
+def text(value):
+    require(isinstance(value, str) and value.strip() and len(value.encode()) <= 2048,
+            "supply a short nonempty goal, check or result")
+    return value
+
+
+def key(path):
+    # Conservatively treat case and Unicode aliases as one file on shared Macs.
+    return unicodedata.normalize("NFD", str(path)).casefold()
+
+
+def overlap(a, b):
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+
+def checked_path(name):
+    rel = Path(name)
+    require(rel.parts and not rel.is_absolute() and '..' not in rel.parts and str(rel) == name
+            and not any(ord(c) < 32 for c in name), "expected a clean relative file path")
+    path = ROOT
+    for part in rel.parts:
+        require(not path.exists() or path.is_dir(), "file blocks a parent directory")
+        path /= part
+        require(not path.is_symlink(), "linked paths are not allowed")
+        require(part.casefold() not in {".git", ".env"} and not part.casefold().startswith(".env."), "private file")
+    require(not overlap(key(path), key(STORE.resolve())), "reserved coordinator path")
+    if path.exists():
+        info = path.stat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "expected an unlinked regular file")
+    return path
+
+
+def fingerprint(name, context=None):
+    path = checked_path(name)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(fd)
+        require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1, "unsafe input")
+        digest = hashlib.sha256(str(stat.S_IMODE(before.st_mode)).encode() + b":")
+        if context is None:
+            for block in iter(lambda: stream.read(262144), b""):
+                digest.update(block)
+        else:
+            data = stream.read(TEXT_LIMIT + 1)
+            require(len(data) <= TEXT_LIMIT and b"\0" not in data, "use a short approved text excerpt")
+            context[name] = data.decode()
+            digest.update(data)
+        after = path.stat()
+        require(os.path.samestat(before, after) and before.st_ctime_ns == after.st_ctime_ns,
+                "file changed while reading")
+        return digest.hexdigest()
+
+
+def schedule(plan):
+    return list(TopologicalSorter({k: t["needs"] for k, t in plan.items()}).static_order())
+
+
+def normalize(plan):
+    require(isinstance(plan, dict) and plan, "supply a nonempty object keyed by task")
+    require(len(plan) <= 500, "split plans exceeding 500 tasks")
+    for name, task in plan.items():
+        identifier(name)
+        require(isinstance(task, dict) and task.keys() <= {"goal", "check", "needs", "context", "inputs", "writes"},
+                "invalid task fields")
+        for field in ("goal", "check"):
+            text(task.get(field))
+        for field in ("needs", "context", "inputs", "writes"):
+            values = task.setdefault(field, [])
+            require(isinstance(values, list) and all(isinstance(v, str) for v in values)
+                    and len(values) == len(set(values)), "invalid or repeated " + field)
+        require(set(task["needs"]) <= plan.keys(), "unknown dependency")
+        require(sum(len(task[k]) for k in ("context", "inputs", "writes")) <= 100,
+                "split tasks exceeding 100 files")
+
+
+def validate_new_plan(plan):
+    # Resume compares the saved declaration even when a live artifact is now unsafe.
+    writers = {}
+    parents_of_outputs = set()
+    for name, task in plan.items():
+        for file in task["writes"]:
+            target = key(checked_path(file))
+            parents = {str(p) for p in Path(target).parents}
+            require(target not in writers and target not in parents_of_outputs
+                    and parents.isdisjoint(writers), "overlapping writes")
+            parents_of_outputs.update(parents)
+            writers[target] = name
+    ancestors = {}
+    for name in schedule(plan):
+        parents = plan[name]["needs"]
+        ancestors[name] = set(parents).union(*(ancestors[p] for p in parents))
+        task = plan[name]
+        require(set(task["context"]).isdisjoint(task["inputs"]), "duplicate input")
+        for file in task["context"] + task["inputs"]:
+            source = key(checked_path(file))
+            require(source not in parents_of_outputs and
+                    all(str(p) not in writers for p in Path(source).parents),
+                    "file and directory overlap")
+            if source in writers:
+                require(writers[source] in ancestors[name], "context must depend on its writer")
+
+
+def reservations(reads, writes):
+    return {kind: sorted({key(ROOT / p) for p in paths})
+            for kind, paths in (("read", reads), ("write", writes))}
+
+
+def conflicts(a, b):
+    return any(overlap(x, y) for first, second in ((a, b), (b, a))
+               for x in first["write"] for y in second["read"] + second["write"])
+
+
+def current(files, cache):
+    for path, expected in files.items():
+        if path not in cache:
+            try:
+                cache[path] = fingerprint(path)
+            except FileNotFoundError:
+                return False
+        if cache[path] != expected:
+            return False
+    return True
+
+
+class InvalidBrief(ValueError):
+    """An unreadable or oversized text brief cannot be partially dispatched."""
+
+
+def read_inputs(task):
+    context, hashes = {}, {}
+    remaining = TEXT_LIMIT
+    for path in task["context"]:
+        try:
+            hashes[path] = fingerprint(path, context)
+            remaining -= len(context[path].encode())
+            require(remaining >= 0, "narrow context to 16 KiB per assignment")
+        except ValueError as exc:
+            raise InvalidBrief(str(exc)) from exc
+    for path in task["inputs"]:
+        hashes[path] = fingerprint(path)
+    return context, hashes
+
+
+def wave(plan, records, active, limit, selected):
+    """Evaluate parents first. A dependency's entire input tree stays reserved while in use."""
+    tasks, jobs, cache, sources = {}, [], {}, {}
+    for name in schedule(plan):
+        if limit and len(jobs) == limit:
+            break
+        task = plan[name]
+        old = records.get(name, {})
+        if "ticket" in old:
+            tasks[name] = {"state": "running", "claim": old["claim"]}
+            continue
+        parents = task["needs"]
+        if any(tasks[p]["state"] != "done" for p in parents):
+            tasks[name] = {"state": "waiting"}
+            continue
+        inputs = set(task["context"] + task["inputs"]).union(*(sources[p] for p in parents))
+        sources[name] = inputs.union(task["writes"])
+        locks = reservations(inputs, task["writes"])
+        versions = {p: records[p]["version"] for p in parents}
+        # A completed output can be read concurrently but never reused mid-write.
+        read_only = reservations(sources[name], [])
+        writing = next((owner for owner, held in active if conflicts(read_only, held)), None)
+        try:
+            if not writing and old and versions == old["parents"] and current(old["files"], cache):
+                tasks[name] = {"state": "done", "result": old["result"]}
+                continue
+            blocker = writing or next((owner for owner, held in active if conflicts(locks, held)), None)
+            if blocker:
+                tasks[name] = {"state": "busy", "blocked_by": blocker}
+                continue
+            # A path that changed type blocks this branch only. Never touch it on claim.
+            for path in task["writes"]:
+                checked_path(path)
+            for path in task["inputs"] + task["context"]:
+                require(checked_path(path).is_file(), f"missing input: {path}")
+            tasks[name] = {"state": "stale" if old else "ready"}
+            if not limit or (selected and selected != name):
+                continue
+            context, hashes = read_inputs(task)
+        except (OSError, ValueError) as exc:
+            # A new malformed text batch rolls back as a unit. A broken saved result
+            # cannot prevent the controller from claiming an unrelated branch.
+            if isinstance(exc, InvalidBrief) and not old:
+                raise
+            tasks[name] = {"state": "blocked", "reason": str(exc)}
+            if selected == name:
+                raise
+            continue
+        ticket = secrets.token_hex(16)
+        records[name] = {"ticket": ticket, "claim": secrets.token_hex(8), "locks": locks,
+                         "files": hashes, "parents": versions}
+        active.append((name, locks))
+        tasks[name] = {"state": "running"}
+        jobs.append({"id": name, "ticket": ticket, "goal": task["goal"], "check": task["check"],
+                     "writes": task["writes"], "inputs": task["inputs"], "context": context,
+                     "results": {p: records[p]["result"] for p in parents}})
+    if limit and not jobs and not selected:
+        for name, state in tasks.items():
+            if state["state"] == "blocked":
+                raise ValueError(f"{name}: {state['reason']}")
+    return {"jobs": jobs} if limit else {"tasks": tasks}
+
+
+def finish(plan, records, name, result):
+    claim = records[name]
+    cache = {}
+    require(current(claim["files"], cache), "context changed; release and replan")
+    pending = dict(claim["parents"])
+    seen = set()
+    while pending:
+        parent, version = pending.popitem()
+        if parent in seen:
+            continue
+        seen.add(parent)
+        prior = records.get(parent, {})
+        require(prior.get("version") == version and current(prior["files"], cache),
+                "dependency changed; release and replan")
+        pending.update(prior["parents"])
+    outputs = {p: fingerprint(p) for p in plan[name]["writes"]}
+    records[name] = {"version": secrets.token_hex(16), "parents": claim["parents"],
+                     "files": {**claim["files"], **outputs}, "result": text(result)}
+
+
+def run(db, args, incoming):
+    db.execute("BEGIN IMMEDIATE")
+    db.execute("""CREATE TABLE IF NOT EXISTS plans (
+        root TEXT, name TEXT, spec TEXT, records TEXT, active INTEGER, PRIMARY KEY(root,name))""")
+    root = str(ROOT)
+    if args.action == "list":
+        rows = db.execute("SELECT name FROM plans WHERE root=? ORDER BY name", (root,))
+        return {"plans": [row[0] for row in rows]}
+    identifier(args.name)
+    scope = (root, args.name)
+    row = db.execute("SELECT spec,records FROM plans WHERE root=? AND name=?", scope).fetchone()
+    if row:
+        plan, records = map(json.loads, row)
+        require(incoming is None or incoming == plan, "plan changed; use a new name")
+    else:
+        require(incoming is not None, "unknown plan in this directory")
+        validate_new_plan(incoming)
+        plan, records = incoming, {}
+    if args.action in {"plan", "status", "next"}:
+        running = db.execute("SELECT name,records FROM plans WHERE active=1")
+        active = [(f"{label}/{task} ({entry['claim']})", entry["locks"])
+                  for label, raw in running
+                  for task, entry in json.loads(raw).items() if "ticket" in entry]
+        if args.task is not None:
+            require(args.task in plan, "unknown task")
+        result = wave(plan, records, active, args.limit, args.task)
+    else:
+        claim = records.get(args.task, {})
+        require("ticket" in claim, "task is not running")
+        if args.action == "recover":
+            require(claim["claim"] == args.claim, "claim changed")
+        else:
+            require(claim["ticket"] == args.ticket, "wrong ticket")
+        if args.action == "finish":
+            finish(plan, records, args.task, args.result)
+            result = {"state": "done"}
+        else:
+            del records[args.task]
+            result = {"released": args.task}
+    if args.action in {"plan", "status"}:
+        for name, details in result["tasks"].items():
+            details["writes"] = plan[name]["writes"]
+    if args.action != "status":
+        db.execute("INSERT OR REPLACE INTO plans VALUES (?,?,?,?,?)",
+                   (*scope, json.dumps(plan), json.dumps(records),
+                    any("ticket" in r for r in records.values())))
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.set_defaults(limit=0, task=None)
+    actions = parser.add_subparsers(dest="action", required=True)
+    for action in ("list", "plan", "status", "next", "finish", "release", "recover"):
+        cmd = actions.add_parser(action, allow_abbrev=False)
+        if action != "list":
+            cmd.add_argument("name")
+        if action == "next":
+            cmd.add_argument("--limit", type=int, default=1)
+            cmd.add_argument("--task", help="claim only this task if ready")
+        if action in ("finish", "release", "recover"):
+            cmd.add_argument("task")
+            cmd.add_argument("claim" if action == "recover" else "ticket")
+        if action == "finish":
+            cmd.add_argument("result")
+        if action == "recover":
+            cmd.add_argument("--confirmed-stopped", action="store_true", required=True)
+    args = parser.parse_args()
+    incoming = None
+    if args.action == "plan":
+        source = sys.stdin.buffer.read(1_048_577)
+        require(len(source) <= 1_048_576, "split plans larger than 1 MiB")
+        incoming = json.loads(source.decode("utf-8"), object_pairs_hook=unique)
+        normalize(incoming)
+    if args.action == "next":
+        require(1 <= args.limit <= 100, "limit must be 1 to 100")
+    os.umask(0o077)
+    STORE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    require(not STORE.is_symlink() and not (STORE.stat().st_mode & 0o077), "unsafe state directory")
+    database = STORE / "work.sqlite"
+    require(not database.is_symlink() and (not database.exists() or (
+        database.is_file() and database.stat().st_nlink == 1)), "unsafe database path")
+    with sqlite3.connect(database, timeout=10) as db:
+        result = run(db, args, incoming)
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, sqlite3.Error, RecursionError) as error:
+        sys.exit(f"project-work: {error}")

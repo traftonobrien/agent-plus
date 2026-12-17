@@ -34,8 +34,9 @@ cost_isolation: "<current/outdated target graph and smallest reachable target or
 
 # Essential Task Card
 
-Use for formal engineering, shared controls or interfaces, scientific/live work, and promotion.
-Routine reversible maintenance uses the changed file, command, focused check, and result instead.
+For formal work only. For [ordinary builds](../../ESSENTIAL_WORK_PROTOCOL.md#ordinary-builds), skip this template.
+The controller fills this card from the request, controls and existing evidence. Reference a settled
+answer once where several fields need it. Retain required fields and mark inapplicable items explicitly.
 
 ## Necessity
 
@@ -63,9 +64,9 @@ Routine reversible maintenance uses the changed file, command, focused check, an
 - **Stop behavior:** `<collect named engineering matrix | stop at first error>`
 - **Attack matrix:** `<cases and complete/pending status for a review>`
 - **Named coverage:** `<invariants and complete/pending status for a review>`
-- **Promotion dossier:** `<one stable contract, cumulative matrix, receipt, and review location>`
-- **Dispatch guard:** `<registered ledger boundary plus planned-packet PASS receipt>`
-- **Review closeout guard:** `<complete-matrix PASS receipt required before another maker>`
+- **Promotion dossier:** `<promotion_dossier above>`
+- **Dispatch guard:** `<registered boundary and anti_loop_packet above>`
+- **Review closeout guard:** `<review_closeout above, required before another maker>`
 - **Changed interfaces:** `<exact symbols, signatures, tuple shapes, schemas, callbacks, or return objects; none if not applicable>`
 - **Consumer discovery:** `<receipt path plus deterministic search roots and tokens; not-required only when no interface changed>`
 - **Consumer closure:** `<every discovered production, wrapper, diagnostic, launcher, serializer, test, and documentation consumer with disposition>`
@@ -100,5 +101,5 @@ decision_changed: yes | no
 blocker_closed: <ID or none>
 work_unlocked: <next action or none>
 user_visible_outcome: <result enabled, not tests or process files>
-repeat_trigger: <exact changed state>
+repeat_trigger: <reference the repeat trigger or record what changed>
 ```

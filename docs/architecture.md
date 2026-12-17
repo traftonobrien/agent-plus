@@ -26,22 +26,12 @@ flowchart LR
 
 **Specialized skills.** Skills encode small repeatable procedures. They do not grant scientific authority or bypass the contract.
 
-**Bounded model work.** A model receives only the files, authority, budget, and acceptance rule needed for a task.
-
-**Deterministic evidence.** Code, schemas, source logs, hashes, fixtures, and tests establish facts that can be independently checked.
-
-**Fresh verification.** A reviewer examines changed evidence from a clean context. The reviewer may accept, reject, narrow, or block the work.
-
-**Human decision.** A person owns the decision to promote a verified result into a research or operational claim.
+**Evidence.** Use reproducible code, schemas, source logs, hashes, fixtures and tests.
 
 ## Role separation
 
-| Role | May do | May not do |
-| --- | --- | --- |
-| Maker | Produce a bounded artifact. | Certify its own result. |
-| Evaluator | Run approved deterministic checks. | Interpret beyond the contract. |
-| Verifier | Independently inspect changed evidence. | Rewrite the maker artifact silently. |
-| Human owner | Accept, narrow, defer, or stop a claim. | Treat generated prose as proof. |
+Follow the [workflow roles](../AI_WORKFLOW.md#role-separation) and [verification sequence](verification-system.md#formal-review-sequence).
+The verifier examines changed evidence independently. Only the human owner can promote a claim.
 
 ## Canonical distribution seam
 

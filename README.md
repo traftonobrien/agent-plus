@@ -1,26 +1,32 @@
 # Agent+
 
-Agent+ is a practical framework for AI-assisted baseball research and analytical products. It puts a controlled system around AI work. The system preserves context, bounds assignments, creates inspectable evidence, and keeps human scientific judgment in charge.
+Bring a baseball question or a feature idea to one chat. The chat plans the work, delegates independent pieces when useful, checks what fits together and returns the evidence you need to make a decision.
 
-Ordinary work uses the existing task, a focused check and a short result. Research claims and material engineering work use the applicable contract, evidence and review controls. A new chat does not restart settled work.
+## Try it locally
 
-> **Public example package.** All examples are synthetic. They demonstrate process only. They do not report results from any private project or claim predictive performance, decision value, or real-world impact.
+If you are reading this on GitHub, download the source for this revision or clone the branch that contains it. From the checkout root, run the synthetic pitch mix example with Python 3.10 or later on macOS or Linux.
+
+```sh
+python3 examples/first_build.py
+```
+
+Watch a controller check two outings, handle an empty sample and rerun only the affected work after a correction. The example uses the real queue and simulated workers in a temporary folder.
+
+**[Follow the first build and choose a profile](docs/first-run.md)** for a website feature, research question or scouting report. The example requires no model key or project setup.
+
+| What you need | Start here |
+| --- | --- |
+| One small change | [Use the existing task and a focused check](ESSENTIAL_WORK_PROTOCOL.md#ordinary-builds) |
+| A multi-part build | [Choose workers and split ownership](AI_WORKFLOW.md#direct-model-delegation) |
+| Resume work across chats | [Try the local queue](docs/project-work.md#example) |
+| A research claim | [Walk through a synthetic study](#five-minute-guided-tour) |
+| Upgrade an existing installation | [Check compatibility and changed defaults](docs/releases/0.6.0.md) |
+
+The examples are synthetic. You own the baseball interpretation and publication decision.
 
 ## Install Agent+
 
-Agent+ is a versioned project control system. The repository is the canonical distribution. A
-single prompt or slash command can start the installer, but it is not the system of record.
-
-```sh
-git clone https://github.com/traftonobrien/agent-plus.git
-cd agent-plus
-scripts/agent-plus init \
-  --target "/absolute/path/to/baseball-project" \
-  --profile research \
-  --brain-note "05 Projects/My Baseball Project"
-scripts/agent-plus doctor --target "/absolute/path/to/baseball-project"
-scripts/agent-plus status --target "/absolute/path/to/baseball-project"
-```
+Start in the distribution checkout. Use [the first-run instructions](docs/first-run.md#start-a-scratch-project) for a practice project or [the installation guide](docs/bootstrap-a-baseball-project.md#create-a-project-control-plane) for a lasting setup. Existing projects should check their installation before changing files.
 
 The installer creates a versioned, exact managed-set manifest. `status` detects byte or required
 executable-mode changes to managed controls. `upgrade` refuses local drift and unmanaged path
@@ -30,7 +36,9 @@ prior installation.
 Project data, memory, plans, evidence, and ledgers are project-owned and are never replaced by an
 Agent+ upgrade.
 
-To admit an existing project, first copy the exact managed controls from this checkout, then run:
+### Legacy adoption only
+
+Use `adopt` only for an existing project that already has the exact managed controls from this checkout and a project-owned startup check. Preserve local edits and resolve any drift before adoption. For an empty directory, [start with `init`](docs/first-run.md#start-a-scratch-project).
 
 ```sh
 scripts/agent-plus adopt \
@@ -144,10 +152,12 @@ remain authoritative.
 
 ## Quick start
 
-1. Install through the command above, or resume an installed project with `scripts/ai-context.sh`. Read its current task and exact next artifact.
-2. Ordinary work starts directly. Use [ESSENTIAL_WORK_PROTOCOL.md](ESSENTIAL_WORK_PROTOCOL.md) for ordinary, substantial and completed work. Unsettled research uses discovery, while a contract-ready assignment goes directly to its contract.
-3. Use only the [matching optional procedure](docs/routing-work-by-authority.md#optional-skill-routes). The initializer does not install the whole skill catalog. No optional skill is a prerequisite for ordinary work.
-4. Check the affected behavior and update the existing restart record when state changes. Formal chains, scientific work and claim promotion retain their required evidence and independent review.
+- **New project**. From the distribution checkout, [run `scripts/agent-plus init` with a fresh target directory](docs/first-run.md#start-a-scratch-project).
+- **Existing installation**. From the project root, run `scripts/ai-context.sh` and read the current task and the artifact it names.
+
+1. Ordinary work starts directly. Use [ESSENTIAL_WORK_PROTOCOL.md](ESSENTIAL_WORK_PROTOCOL.md) for ordinary, substantial and completed work. Unsettled research uses discovery, while a contract-ready assignment goes directly to its contract.
+2. Use only the [matching optional procedure](docs/routing-work-by-authority.md#optional-skill-routes). The initializer does not install the whole skill catalog. No optional skill is a prerequisite for ordinary work.
+3. Check the affected behavior and update the existing restart record when state changes. Formal chains, scientific work and claim promotion retain their required evidence and independent review.
 
 The anti-loop guard uses a closed structured schema. Every decision field is a fixed enum or an
 exact identifier from the guard-owned outcome catalog. A ledger may select a subset of catalog

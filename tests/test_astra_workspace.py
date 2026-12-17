@@ -22,8 +22,8 @@ class StartupContextTests(unittest.TestCase):
             (project / name).write_text(f'{name} CONTENT\n', encoding='utf-8')
         return project
 
-    def run_context(self, project: Path) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([str(project / 'scripts/ai-context.sh')], cwd=project.parent,
+    def run_context(self, project: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([str(project / 'scripts/ai-context.sh'), *arguments], cwd=project.parent,
                               capture_output=True, text=True, timeout=3)
 
     def test_complete_current_files_and_explicit_procedure_references(self) -> None:
@@ -38,6 +38,98 @@ class StartupContextTests(unittest.TestCase):
             self.assertIn('AI_AGENT_OUTPUT_POLICY.md CONTENT', result.stdout)
             self.assertIn('Both remain binding', result.stdout)
             self.assertIn('AI_WORKFLOW.md before model assignment', result.stdout)
+
+    def test_instructions_loaded_omits_only_the_instructions_section(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            project = self.make_project(Path(temporary))
+            hook = project / '.agent-plus/project-startup-check.sh'
+            hook.write_text('#!/bin/sh\necho ran\necho fresh > .claude-memory.md\n')
+            hook.chmod(0o755)
+            full = self.run_context(project)
+            lean = self.run_context(project, '--instructions-loaded')
+            self.assertEqual(full.returncode, 0, full.stderr)
+            self.assertEqual(lean.returncode, 0, lean.stderr)
+            self.assertEqual(full.stderr, lean.stderr)
+            instructions = '## AGENTS.md\nAGENTS.md CONTENT\n\n'
+            self.assertTrue(full.stdout.startswith('ran\n' + instructions))
+            self.assertIn('## .claude-memory.md\nfresh\n', lean.stdout)
+            self.assertEqual(lean.stdout, full.stdout.replace(instructions, '', 1))
+
+    def test_both_modes_check_installation_before_running_hook(self) -> None:
+        for args in [(), ('--instructions-loaded',)]:
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as directory:
+                project = Path(directory)
+                subprocess.run([str(ROOT / 'scripts/agent-plus'), 'init', '--target', directory,
+                                '--profile', 'product', '--brain-note', 'Synthetic Example'],
+                               cwd=ROOT, capture_output=True, check=True)
+                agent = project / '.agent-plus'
+                hook = agent / 'project-startup-check.sh'
+                hook.write_text('#!/bin/sh\necho ran\n')
+                hook.chmod(0o755)
+                self.assertIn('ran', self.run_context(project, *args).stdout)
+                for name in ('upgrade-transaction.pending', 'upgrade-transaction.json'):
+                    marker = agent / name
+                    marker.touch()
+                    result = self.run_context(project, *args)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, '')
+                    marker.unlink()
+                (project / 'AGENTS.md').write_text('Unexpected change')
+                result = self.run_context(project, *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, '')
+
+    def test_invalid_startup_arguments_fail_before_the_hook(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            project = self.make_project(Path(temporary))
+            hook = project / '.agent-plus/project-startup-check.sh'
+            hook.write_text('#!/bin/sh\necho ran\n')
+            hook.chmod(0o755)
+            for arguments in [('--instructions',), ('--instructions-loaded', 'extra'),
+                              ('--instructions-loaded', '--instructions-loaded')]:
+                with self.subTest(arguments=arguments):
+                    result = self.run_context(project, *arguments)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, '')
+                    self.assertIn('Usage: ai-context.sh [--instructions-loaded]', result.stderr)
+
+    def test_instructions_loaded_emits_instructions_when_hook_updates_them(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            project = self.make_project(Path(temporary))
+            hook = project / '.agent-plus/project-startup-check.sh'
+            hook.write_text('#!/bin/sh\necho current instructions > AGENTS.md\n')
+            hook.chmod(0o755)
+            result = self.run_context(project, '--instructions-loaded')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.startswith('## AGENTS.md\ncurrent instructions\n\n'))
+
+    def test_instructions_loaded_validates_instructions_and_other_context(self) -> None:
+        for kind in ['missing', 'symlink', 'fifo', 'invalid-utf8', 'empty-after-hook', 'invalid-policy']:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temporary:
+                project = self.make_project(Path(temporary))
+                instructions = project / 'AGENTS.md'
+                if kind == 'missing':
+                    instructions.unlink()
+                elif kind == 'symlink':
+                    instructions.unlink()
+                    instructions.symlink_to(project / 'AI_AGENT_OUTPUT_POLICY.md')
+                elif kind == 'fifo':
+                    instructions.unlink()
+                    os.mkfifo(instructions)
+                elif kind == 'invalid-utf8':
+                    instructions.write_bytes(b'\xff')
+                elif kind == 'empty-after-hook':
+                    hook = project / '.agent-plus/project-startup-check.sh'
+                    hook.write_text("#!/bin/sh\nprintf '   \\n' > AGENTS.md\n")
+                    hook.chmod(0o755)
+                else:
+                    (project / 'AI_AGENT_OUTPUT_POLICY.md').write_bytes(b'\xff')
+
+                result = self.run_context(project, '--instructions-loaded')
+                expected_file = 'AI_AGENT_OUTPUT_POLICY.md' if kind == 'invalid-policy' else 'AGENTS.md'
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, '')
+                self.assertIn(expected_file, result.stderr)
 
     def test_explicit_history_is_referenced_without_hiding_current_limits(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -79,9 +171,40 @@ class StartupContextTests(unittest.TestCase):
             project = self.make_project(Path(temporary))
             hook = project / '.agent-plus/project-startup-check.sh'
             hook.write_text('#!/bin/sh\nexit 19\n'); hook.chmod(0o755)
+            for arguments in [(), ('--instructions-loaded',)]:
+                with self.subTest(arguments=arguments):
+                    result = self.run_context(project, *arguments)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, '')
+                    self.assertIn('exit status 19', result.stderr)
+
+    def test_procedures_checked_before_hook_and_state_read_after_hook(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            project = self.make_project(Path(temporary))
+            hook = project / '.agent-plus/project-startup-check.sh'
+            hook.write_text('#!/bin/sh\necho ran >> runs\necho fresh > .claude-memory.md\n')
+            hook.chmod(0o755)
+            protocol = project / 'ESSENTIAL_WORK_PROTOCOL.md'
+            protocol.write_bytes(b'\xff')
             result = self.run_context(project)
             self.assertNotEqual(result.returncode, 0)
-            self.assertNotIn('## AGENTS.md', result.stdout)
+            self.assertEqual(result.stdout, '')
+            self.assertFalse((project / 'runs').exists())
+
+            protocol.write_text('Required procedure\n')
+            result = self.run_context(project)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('## .claude-memory.md\nfresh\n', result.stdout)
+            self.assertEqual((project / 'runs').read_text(), 'ran\n')
+
+    def test_invalid_utf8_late_in_history_prevents_partial_output(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            project = self.make_project(Path(temporary))
+            (project / '.planning/STATE.md').write_bytes(
+                b'Current\n## Historical records\n' + b'x' * 150_000 + b'\xff')
+            result = self.run_context(project)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, '')
 
     def test_unsafe_or_unreadable_output_policy_never_emits_partial_packet(self) -> None:
         for kind in ['missing', 'symlink', 'fifo', 'directory', 'invalid-utf8']:

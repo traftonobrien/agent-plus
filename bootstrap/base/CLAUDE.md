@@ -3,7 +3,7 @@
 Apply the task classification in `AGENTS.md`. Use the actually selected Claude model.
 Astra is a Codex profile, not a Claude model.
 
-Start with `scripts/ai-context.sh`. Read only the exact plan, evidence record, review, or handoff named by `.claude-memory.md`.
+Follow the startup route in `AGENTS.md`. Use `scripts/ai-context.sh` if the complete current instructions are absent. Read only the exact plan, evidence record, review, or handoff named by `.claude-memory.md`.
 
 Apply `AI_AGENT_OUTPUT_POLICY.md` automatically. An external output-style plugin is optional.
 
@@ -16,8 +16,9 @@ Apply `AI_AGENT_OUTPUT_POLICY.md` automatically. An external output-style plugin
 - Select one mode (`quick`, `standard`, `deep`, or `scientific/live`) before dispatch. Extra
   capacity changes bounded throughput only; it never changes authority, context, retries, reviewer
   count, or owner authorization.
-- For substantial engineering under AGENTS.md, explore independently, freeze the evidence handoff, then use one exclusive
-  maker, deterministic evaluator, fresh verifier, and controller synthesis. Use the formal evaluator small-correction rule where eligible; otherwise stop on `BLOCK`. Do not
-  auto-repair after a reviewer `BLOCK`.
+- Follow [direct model delegation](AI_WORKFLOW.md#direct-model-delegation) and the engineering stages
+  in that workflow. Keep deterministic evaluation, fresh verification and controller synthesis separate.
+  Use the formal evaluator small-correction rule where eligible; otherwise stop on `BLOCK`. Follow
+  [engineering closure](AI_WORKFLOW.md#engineering-closure-and-review) after a reviewer `BLOCK`.
 - Stop after two failed attempts and write a typed `BLOCK`.
 - Do not self-certify or promote a scientific claim.

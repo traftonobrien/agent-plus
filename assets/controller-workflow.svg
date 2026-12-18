@@ -1,0 +1,39 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 390" width="1200" height="390" role="img" aria-labelledby="title desc">
+  <title id="title">Agent+ research workflow</title>
+  <desc id="desc">You set the question. The controller coordinates source checks, implementation and tests. A separate reviewer challenges the combined work. You decide what the evidence supports. The handoff feeds the next session.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#183355"/></marker>
+    <g id="orbit" fill="none" stroke-width="2">
+      <ellipse rx="58" ry="26"/><ellipse rx="58" ry="30"/><ellipse rx="58" ry="34"/><ellipse rx="58" ry="38"/>
+    </g>
+  </defs>
+  <rect width="1200" height="390" rx="22" fill="#faf9f5"/>
+  <g fill="none" stroke-width="3" stroke="#183355" marker-end="url(#arrow)">
+    <path d="M111 150H244"/><path d="M861 150H1067"/>
+    <path d="M1097 176V328H315V268" stroke-dasharray="8 7"/>
+  </g>
+  <g fill="none" stroke-width="3">
+    <path d="M364 139C423 139 414 59 487 59M660 59C720 59 720 139 771 139" stroke="#365eb1"/>
+    <path d="M368 150H487M660 150H771" stroke="#d95b32"/>
+    <path d="M364 161C423 161 414 241 487 241M660 241C720 241 720 161 771 161" stroke="#11807c"/>
+  </g>
+  <g transform="translate(315 150)">
+    <use xlink:href="#orbit" stroke="#365eb1" transform="rotate(22)"/>
+    <use xlink:href="#orbit" stroke="#11807c" transform="rotate(82)"/>
+    <use xlink:href="#orbit" stroke="#d95b32" transform="rotate(142)"/>
+    <path d="M-17 0H17M0-17V17" stroke="#142b49" stroke-width="10"/>
+  </g>
+  <g fill="none" stroke="#183355" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M60 123H109V161H84L68 174V161H60Z"/>
+    <circle cx="809" cy="144" r="27"/><path d="M830 165L850 185"/>
+    <path d="M1077 149L1092 164L1121 132" stroke="#11807c"/>
+  </g>
+  <g font-family="Arial, sans-serif" font-size="27" text-anchor="middle" fill="#102846" font-weight="bold">
+    <text x="85" y="80">You ask</text><text x="315" y="250">Controller</text>
+    <text x="575" y="68">Sources</text><text x="575" y="159">Code</text><text x="575" y="250">Tests</text>
+    <text x="811" y="225">Independent</text><text x="811" y="257">review</text>
+    <text x="1097" y="80">You decide</text>
+    <rect x="502" y="296" width="408" height="59" fill="#faf9f5"/>
+    <text x="706" y="337" fill="#365eb1" font-size="25">Handoff to the next session</text>
+  </g>
+</svg>

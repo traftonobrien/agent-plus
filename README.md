@@ -1,201 +1,109 @@
 # Agent+
 
-Bring a baseball question or a feature idea to one chat. The chat plans the work, delegates independent pieces when useful, checks what fits together and returns the evidence you need to make a decision.
+**AI-Assisted Research Without The AI Slop**
+
+You direct the research. Agent+ coordinates the execution. You decide what the evidence supports.
+
+Agent+ is a set of project files and local tools for baseball research, software development and scouting. Your main AI chat can delegate work to subagents, check their results and save a handoff for the next session.
+
+For example, if you correct a pitch tag halfway through a study, which results can you still use? The demo below shows how Agent+ tracks what changed and rebuilds only the affected work.
+
+![The controller coordinates sources, code and tests. An independent reviewer challenges the combined work. You decide what to accept and the handoff carries that decision forward.](assets/controller-workflow.svg)
+
+[Try the demo](#try-it-locally) · [Start a project](#quick-start) · [Resume a project](#pick-up-where-you-left-off) · [Upgrade](docs/bootstrap-a-baseball-project.md#check-and-upgrade-agent) · [Release v0.6.0](https://github.com/traftonobrien/agent-plus/releases/tag/v0.6.0)
 
 ## Try it locally
 
-If you are reading this on GitHub, download the source for this revision or clone the branch that contains it. From the checkout root, run the synthetic pitch mix example with Python 3.10 or later on macOS or Linux.
+Run this example on macOS or Linux with Git and Python 3.10 or later. It uses synthetic data and runs without an AI account or API key.
 
 ```sh
+git clone https://github.com/traftonobrien/agent-plus.git
+cd agent-plus
 python3 examples/first_build.py
 ```
 
-Watch a controller check two outings, handle an empty sample and rerun only the affected work after a correction. The example uses the real queue and simulated workers in a temporary folder.
+The demo uses the real [local queue](docs/project-work.md#example) with simulated workers in a temporary folder. It changes one fastball to a slider.
 
-**[Follow the first build and choose a profile](docs/first-run.md)** for a website feature, research question or scouting report. The example requires no model key or project setup.
+| Result | First run | After correction |
+| --- | --- | --- |
+| Outing A, slider usage | 4 of 10 | 5 of 10 |
+| Outing B, no pitches recorded | No sample | No sample |
+| Combined report | Both outings checked | Rebuild A and the report. Keep B. |
 
-| What you need | Start here |
-| --- | --- |
-| One small change | [Use the existing task and a focused check](ESSENTIAL_WORK_PROTOCOL.md#ordinary-builds) |
-| A multi-part build | [Choose workers and split ownership](AI_WORKFLOW.md#direct-model-delegation) |
-| Resume work across chats | [Try the local queue](docs/project-work.md#example) |
-| A research claim | [Walk through a synthetic study](#five-minute-guided-tour) |
-| Upgrade an existing installation | [Check compatibility and changed defaults](docs/releases/0.6.0.md) |
-
-The examples are synthetic. You own the baseball interpretation and publication decision.
-
-## Install Agent+
-
-Start in the distribution checkout. Use [the first-run instructions](docs/first-run.md#start-a-scratch-project) for a practice project or [the installation guide](docs/bootstrap-a-baseball-project.md#create-a-project-control-plane) for a lasting setup. Existing projects should check their installation before changing files.
-
-The installer creates a versioned, exact managed-set manifest. `status` detects byte or required
-executable-mode changes to managed controls. `upgrade` refuses local drift and unmanaged path
-collisions. It permits additive managed-set changes only. An interrupted additive update records
-which new files it created, so `recover --target ...` removes only those files and restores the
-prior installation.
-Project data, memory, plans, evidence, and ledgers are project-owned and are never replaced by an
-Agent+ upgrade.
-
-### Legacy adoption only
-
-Use `adopt` only for an existing project that already has the exact managed controls from this checkout and a project-owned startup check. Preserve local edits and resolve any drift before adoption. For an empty directory, [start with `init`](docs/first-run.md#start-a-scratch-project).
-
-```sh
-scripts/agent-plus adopt \
-  --target "/absolute/path/to/legacy-baseball-project" \
-  --profile research
-```
-
-`adopt` records `.agent-plus/legacy-adoption.json` only after every managed file is byte-identical
-to this checkout. It does not create initializer-only examples or replace project-owned files.
-The declaration requires one project-owned startup check at
-`.agent-plus/project-startup-check.sh`. For adoption, `scripts/agent-plus adopt` and
-`scripts/ai-context.sh` validate that executable regular file; the context command runs it before
-printing managed context, and doctor runs it before reporting `PASS`. A missing, malformed,
-symlinked, or failed check stops the command.
-Ordinary initialized projects may omit the hook.
-Adopted context also includes existing `.claude-memory.md` and `.planning/STATE.md` files; absent
-legacy files are omitted, while initialized projects retain their required routing.
-
-## What Agent+ is
-
-- A research operating system for baseball questions.
-- A set of project instructions, curated knowledge, reusable skills, and bounded model roles.
-- A method that separates a maker, deterministic evaluator, fresh verifier, and human decision maker.
-- A system where `PASS`, a null result, and `BLOCK` are valid documented outcomes.
-
-## What Agent+ is not
-
-- It is not an autonomous research agent.
-- It is not a chatbot, a single prompt, a metric, or a model wrapper.
-- It is not proof that a model predicts future baseball events.
-- It is not proof that an analysis improves a baseball decision or an operational outcome.
-
-## System workflow
-
-```mermaid
-flowchart LR
-    Q["Baseball research question"] --> C["Research contract and curated sources"]
-    C --> K["Persistent knowledge and project memory"]
-    K --> S["Specialized skills and bounded model work"]
-    S --> E["Deterministic evidence"]
-    E --> V["Fresh verification"]
-    V --> O["PASS, null result, or BLOCK"]
-    O --> H["Documented handoff"]
-```
-
-![Agent+ system map](assets/agent-plus-system-map.png)
-
-## Five-minute guided tour
-
-1. Start with [the sample question](examples/sample-baseball-research-question.md). It defines the decision, null path, population, time boundary, and permitted claim.
-2. Compare it with [the research contract template](templates/research-contract-template.md). A contract freezes what will be tested before results are interpreted.
-3. Read [knowledge and memory](docs/knowledge-and-memory.md). It separates durable curated knowledge, current verified state, task handoffs, and instructions.
-4. Inspect [routing work by authority](docs/routing-work-by-authority.md). Tools and models receive only the authority needed for a bounded task.
-5. Follow [the sample evidence record](examples/sample-evidence-record.md) to [the sample BLOCK](examples/sample-block-outcome.md). The package shows why an incomplete evidence path must stop.
-6. Finish with [the sample handoff](examples/sample-handoff.md). See the [worked handoff edit](skills/editorial-pass/references/editorial-method.md#worked-handoff-example) for how to state when work can resume.
-
-## Repository map
-
-| Path | Use |
-| --- | --- |
-| `AGENTS.md` | Project-wide operating instructions. |
-| `CLAUDE.md` | Claude-specific runtime profile. |
-| `.claude-memory.md` | Changing, verified project state. |
-| `AI_WORKFLOW.md` | Binding authority and model-routing rules. |
-| `ESSENTIAL_WORK_PROTOCOL.md` | Necessity card, evidence reuse, and stop rules. |
-| `.planning/` | Synthetic project, roadmap, state, plan, evaluation, review, and BLOCK records. |
-| `.agent-plus/engineering-boundaries.json` | Small mutable ledger for engineering BLOCK counts and reset state. |
-| `.agent-plus/active-chain-example.json` | Sanitized routing capsule for one bounded multi-stage chain. |
-| `scripts/anti_loop_guard.py` | Fail-closed validator for engineering-sweep and first-error packets. |
-| `scripts/active_chain_guard.py` | Fail-closed stage-routing and closeout validator. |
-| `scripts/verify_release_candidate.py` | Zero-option verifier for the fixed public release candidate. |
-| `docs/` | Architecture, safety boundaries, and operating rules. |
-| `skills/` | Custom Agent+ procedures. |
-| `templates/` | Reusable blank records. |
-| `examples/` | Sanitized, representative baseball workflow artifacts. |
-| `assets/` | Original explanatory diagrams. |
-| `VERSION` | Canonical Agent+ release version. |
-| `scripts/agent-plus` | Small install, verify, status, upgrade, recover, and local-project interface. |
-
-The public skill set includes [`agent-plus-discovery-grill`](skills/agent-plus-discovery-grill/SKILL.md),
-which turns a voice or text conversation into a resumable decision brief, and [`agent-plus-model-review`](skills/model-review/SKILL.md), which
-audits workflow efficiency and policy drift without treating token use or artifact count as proof
-of scientific progress. [`editorial-pass`](skills/editorial-pass/SKILL.md) provides an attributed,
-voice-preserving detect and edit workflow with deterministic evidence-token checks. Its
-[source record](skills/editorial-pass/references/attribution.md) pins every adapted upstream skill.
-[`agent-plus-sync`](skills/agent-plus-sync/SKILL.md) audits an installed project against an exact
-official release and uses the transactional lifecycle for an explicitly authorized update.
-[`outcome-audit`](skills/outcome-audit/SKILL.md) records closed prospective workflow outcomes,
-reports honest reliability measures, and verifies a sanitized private-evidence receipt through a
-fixed project-local interface. It retains failed attempts after eventual success; terminal PASS
-must not erase first-pass failures, retry cost, duration, or causal failure concentration.
-The external engineering skills used alongside Agent+ are documented in
-[integrated tools](docs/integrated-tools.md).
-
-The [active-chain capsule](docs/active-chain-capsule.md) routes a multi-stage chain without turning
-mutable progress state into authority.
-
-The [release-candidate verifier](docs/release-candidate-verification.md) builds the exact fixed
-candidate in a detached repository. It uses no source-linked objects and simulates the proposed
-`VERSION`. It runs pinned static and public-package gates, then checks source and candidate integrity. Run it with
-`python3 scripts/verify_release_candidate.py`; the command accepts no arguments and does not grant
-release authority.
-
-The [implementation subtraction rule](ESSENTIAL_WORK_PROTOCOL.md#implementation-subtraction-ladder)
-adapts Dietrich Gebert's Ponytail decision ladder. Its [attribution record](docs/attribution/implementation-subtraction.md)
-pins the inspected source and preserves the upstream license.
-
-The optional [`agent-plus` router skill](skills/agent-plus/SKILL.md) helps an agent select the next
-bounded procedure. It is a convenience layer. The repository controls and installation manifest
-remain authoritative.
+Look for **PASS**. The correction flows through to the report. The empty outing stays visible because 0% would imply the pitcher threw pitches and none were sliders.
 
 ## Quick start
 
-- **New project**. From the distribution checkout, [run `scripts/agent-plus init` with a fresh target directory](docs/first-run.md#start-a-scratch-project).
-- **Existing installation**. From the project root, run `scripts/ai-context.sh` and read the current task and the artifact it names.
+Pick the work you want to do first. Each profile includes a practice task.
 
-1. Ordinary work starts directly. Use [ESSENTIAL_WORK_PROTOCOL.md](ESSENTIAL_WORK_PROTOCOL.md) for ordinary, substantial and completed work. Unsettled research uses discovery, while a contract-ready assignment goes directly to its contract.
-2. Use only the [matching optional procedure](docs/routing-work-by-authority.md#optional-skill-routes). The initializer does not install the whole skill catalog. No optional skill is a prerequisite for ordinary work.
-3. Check the affected behavior and update the existing restart record when state changes. Formal chains, scientific work and claim promotion retain their required evidence and independent review.
+| Profile | What you can ask for | What you decide |
+| --- | --- | --- |
+| [Research](bootstrap/profiles/research/PROFILE.md) | Compare two pitch sequences using a common denominator. | Does the comparison answer the question? |
+| [Product](bootstrap/profiles/product/PROFILE.md) | Build a report view that handles an empty outing. | What should the user see? |
+| [Scouting](bootstrap/profiles/scouting/PROFILE.md) | Turn a dated observation into a follow-up plan. | What would change your read? |
 
-The anti-loop guard uses a closed structured schema. Every decision field is a fixed enum or an
-exact identifier from the guard-owned outcome catalog. A ledger may select a subset of catalog
-entries, but it cannot create, rename, or recategorize an outcome. Process evidence such as tests,
-lint, files, documents, receipts, and reviews has no catalog entry and cannot be declared as a
-user or scientific result. No description, note, or free-text value can change an authorization
-result. A packet names a stable boundary and failure class, one `change_kind`, one catalog- and
-ledger-approved `outcome_kind` and `outcome_id`, one stop policy, and ledger-bound coverage.
-Engineering reviews must finish their attack matrix and named coverage. Two BLOCKs at one boundary
-require an architecture reset with the ledger-approved namespace and attempt identifier; scientific
-and live packets remain first-error gates.
+From the checkout, use `scripts/agent-plus init` to [start a scratch project](docs/first-run.md#start-a-scratch-project). This example creates a fresh directory. Change `research` to `product` or `scouting` if appropriate.
 
-The active-chain guard keeps routing state separate from authority. Its capsule references live
-repository files, orders the bounded stages, records one terminal `PASS`, `NULL`, or `BLOCK`, and
-rejects early closeout. It does not store scientific values, schemas, thresholds, hashes, or
-artifact identities.
+```sh
+project="$(mktemp -d)" &&
+scripts/agent-plus init --target "$project" --profile research --brain-note "Practice/First build" &&
+scripts/agent-plus status --target "$project" &&
+scripts/agent-plus doctor --target "$project" --readiness &&
+printf 'Open this folder in your AI coding tool: %s\n' "$project"
+```
 
-A reviewed closed-interface recovery remains closed by default. For unattended work, Agent+ uses
-one authorized launch, process-written durable evidence, zero AI polling, and one result check after
-return. An error consumes that authorization and returns `BLOCK`; retry needs repair and new
-explicit authorization.
+Look for `AGENT_PLUS_CURRENT` and `AGENT_PLUS_STARTUP_PASS`. The `--brain-note` value is a label. You can use Agent+ without a knowledge vault.
 
-## Authority and safety
+Open the printed folder in your coding tool and send this prompt.
 
-Agent+ does not treat generated text as evidence. Deterministic code, schemas, source records, hashes, tests, and reviewable artifacts establish evidence. A model can draft, classify, inspect, or implement within its approved boundary. It cannot certify its own work or replace a human scientific decision.
+> Read AGENTS.md and follow startup. Run the synthetic practice task in the installed profile. Show me the result, how you checked it and the decision I still need to make. Stop before using real data or publishing anything.
 
-Read [public safety and claim boundaries](docs/public-safety-and-claim-boundaries.md) before using the package for published analysis. Read [integrated tools](docs/integrated-tools.md) to distinguish Agent+ custom procedures from external workflows.
+For lasting work, [install in a project directory you control](docs/bootstrap-a-baseball-project.md#create-a-project-control-plane) and review the local rules in `.agent-plus/PROJECT.md`. For an installed project, run `scripts/ai-context.sh` from its root.
 
-## Use Agent+ in another baseball project
+## How one chat coordinates a team
 
-Create a project-local control plane with the [baseball-project bootstrap guide](docs/bootstrap-a-baseball-project.md). Choose a `research`, `product`, or `scouting` profile. The initializer will not overwrite existing project controls.
+The **controller** keeps the goal, shared decisions and final checks in the main chat. A small change can stay there. For a larger project, the controller can automatically assign independent work when your tool and project rules allow it. Ask for solo work at any time.
 
-Read [project integration and upstream improvements](docs/project-integration-and-upstream.md) before adapting Agent+ in a proving project. General improvements move to this repository first. Project-specific state never moves upstream.
+For example, on a pitch sequence study, one worker can check source coverage while another writes tests for plate appearance boundaries. Each owns separate files. The controller brings the results together and checks whether the analysis is ready to run.
 
-## Public operating-system mirror
+An independent reviewer can ask whether the sample excludes hitters who changed their approach. Passing code tests alone cannot resolve that question. A documented null result or a decision to stop can be the right outcome.
 
-The synthetic [planning stack](.planning/STATE.md) mirrors the control flow of a serious baseball research program. It includes an accepted contract, a deterministic coverage evaluation, an independent review, and a valid `BLOCK`. It deliberately stops before modeling. Run `scripts/validate-public-package.sh` before publishing changes.
+[Delegation rules](AI_WORKFLOW.md#direct-model-delegation) · [Ordinary builds](ESSENTIAL_WORK_PROTOCOL.md#ordinary-builds) · [System map](assets/agent-plus-system-map.png)
 
-## License and contributions
+Your AI tool supplies the models and runs the agents. The optional queue tracks dependencies and file ownership across cooperating local chats. It cannot launch workers or verify their conclusions.
 
-This package is released under the MIT License. Contributions must preserve the safety and claim boundaries in [CONTRIBUTING.md](CONTRIBUTING.md).
+## Pick up where you left off
+
+The project keeps its current state in `.claude-memory.md`. A linked handoff can hold the details of a longer investigation. Start a new chat in the same project and try this prompt.
+
+> Follow startup. What did we verify, what is still unresolved and which inputs have changed? Resume from the first step that needs work. Keep any active holds in place.
+
+See [how project memory works](docs/knowledge-and-memory.md) and [a sample handoff](examples/sample-handoff.md).
+
+## Five-minute guided tour
+
+A study requires 12 months of data. The inventory contains 11. Which month is missing? The count alone cannot tell you.
+
+1. Read the [baseball question](examples/sample-baseball-research-question.md) and [contract template](templates/research-contract-template.md). Identify the comparison and what would count as evidence.
+2. Follow the [evidence record](examples/sample-evidence-record.md) to the [BLOCK decision](examples/sample-block-outcome.md). Modeling stops until someone verifies coverage.
+3. Read the [worked handoff](skills/editorial-pass/references/editorial-method.md#worked-handoff-example) to see what would let the next chat resume.
+
+## Installation and maintenance
+
+- **New project** · [First-run walkthrough](docs/first-run.md) and [installation guide](docs/bootstrap-a-baseball-project.md).
+- **Existing installation** · [Check status and upgrade safely](docs/bootstrap-a-baseball-project.md#check-and-upgrade-agent). Resolve local edits before upgrading. Project data, memory and evidence stay under your control.
+- **Legacy adoption only** · Use [`scripts/agent-plus adopt`](docs/bootstrap-a-baseball-project.md#adopt-an-existing-project) only when all managed files already match the distribution and the required local startup check is in place.
+
+<details>
+<summary>Reference for analysts and contributors</summary>
+
+- [Public evidence and claim boundaries](docs/public-safety-and-claim-boundaries.md) · [Authority and routing](docs/routing-work-by-authority.md) · [Synthetic planning records](.planning/STATE.md)
+- [Optional router](skills/agent-plus/SKILL.md) · [Discovery](skills/agent-plus-discovery-grill/SKILL.md) · [Model review](skills/model-review/SKILL.md) · [Editorial review](skills/editorial-pass/SKILL.md) · [Sync](skills/agent-plus-sync/SKILL.md) · [Outcome audit](skills/outcome-audit/SKILL.md)
+- [Active chains](docs/active-chain-capsule.md) · [Project integration](docs/project-integration-and-upstream.md) · [Integrated tools](docs/integrated-tools.md)
+- [Implementation guidance](ESSENTIAL_WORK_PROTOCOL.md#implementation-subtraction-ladder) · [Ponytail attribution](docs/attribution/implementation-subtraction.md) · [Editorial attribution](skills/editorial-pass/references/attribution.md)
+
+Run `scripts/validate-public-package.sh` before proposing changes. The [fixed release-candidate verifier](docs/release-candidate-verification.md) uses `python3 scripts/verify_release_candidate.py` and grants no release authority.
+
+</details>
+
+[MIT License](LICENSE) · [Contributing](CONTRIBUTING.md)

@@ -29,7 +29,7 @@ case "$PROFILE" in research|product|scouting) ;; *) printf 'Unknown profile: %s\
 TARGET_DIR=$(cd "$TARGET_DIR" && pwd)
 case "$TARGET_DIR" in /|"$HOME") printf 'Refusing broad target: %s\n' "$TARGET_DIR" >&2; exit 1;; esac
 
-for directory in scripts tests; do
+for directory in scripts tests .claude .claude/agents .codex .codex/agents; do
   if [ -L "$TARGET_DIR/$directory" ]; then
     printf 'Refusing symlinked target directory: %s\n' "$directory" >&2
     exit 1
@@ -42,19 +42,21 @@ if [ "$WITH_GITHUB_ACTIONS" = true ] && {
   exit 1
 fi
 
-for control in AGENTS.md CLAUDE.md AI_WORKFLOW.md AI_AGENT_OUTPUT_POLICY.md ESSENTIAL_WORK_PROTOCOL.md .cursor .claude-memory.md .agent-plus .planning scripts/ai-context.sh scripts/anti_loop_guard.py scripts/interface_consumer_guard.py scripts/agent-plus-doctor.sh tests/test_interface_consumer_guard.py; do
+for control in AGENTS.md CLAUDE.md AI_WORKFLOW.md AI_AGENT_OUTPUT_POLICY.md ESSENTIAL_WORK_PROTOCOL.md .cursor .claude-memory.md .agent-plus .planning scripts/ai-context.sh scripts/anti_loop_guard.py scripts/interface_consumer_guard.py scripts/agent-plus-doctor.sh tests/test_interface_consumer_guard.py scripts/security_review.py scripts/web_checks.py .claude/agents/agent-plus-security.md .codex/agents/agent-plus-security.toml; do
   if [ -e "$TARGET_DIR/$control" ] || [ -L "$TARGET_DIR/$control" ]; then
     printf 'Refusing to overwrite existing control: %s\n' "$control" >&2
     exit 1
   fi
 done
 
-if [ "$WITH_GITHUB_ACTIONS" = true ] && {
-  [ -e "$TARGET_DIR/.github/workflows/agent-plus-doctor.yml" ] ||
-  [ -L "$TARGET_DIR/.github/workflows/agent-plus-doctor.yml" ];
-}; then
-  printf '%s\n' 'Refusing to overwrite existing GitHub Action.' >&2
-  exit 1
+GITHUB_FILES='workflows/agent-plus-doctor.yml workflows/agent-plus-security.yml security-ruleset.json'
+if [ "$WITH_GITHUB_ACTIONS" = true ]; then
+  for file in $GITHUB_FILES; do
+    if [ -e "$TARGET_DIR/.github/$file" ] || [ -L "$TARGET_DIR/.github/$file" ]; then
+      printf 'Refusing to overwrite existing GitHub control: .github/%s\n' "$file" >&2
+      exit 1
+    fi
+  done
 fi
 
 STAGE_DIR=$(mktemp -d "$TARGET_DIR/.agent-plus-init.XXXXXX")
@@ -108,7 +110,9 @@ python3 "$ROOT_DIR/scripts/agent_plus_manager.py" record \
 
 if [ "$WITH_GITHUB_ACTIONS" = true ]; then
   mkdir -p "$STAGE_DIR/.github/workflows"
-  cp "$ROOT_DIR/bootstrap/github/workflows/agent-plus-doctor.yml" "$STAGE_DIR/.github/workflows/agent-plus-doctor.yml"
+  for file in $GITHUB_FILES; do
+    cp "$ROOT_DIR/bootstrap/github/$file" "$STAGE_DIR/.github/$file"
+  done
 fi
 
 # Replace the shell so signals sent to the initializer reach the commit process.

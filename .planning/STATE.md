@@ -1,10 +1,10 @@
 # Public Example State
 
-Updated: 2026-12-16
+Updated: 2026-12-21
 
-## Engineering candidate
+## Engineering release
 
-The v0.6.0 candidate brings controller-led builds, lean startup and optional local work coordination to v0.5.2. See the [migration guide](../docs/releases/0.6.0.md). The candidate does not authorize an upgrade or publication.
+Agent+ v0.6.1 adds independent security review for software changes to all three profiles. See the [review protocol](../bootstrap/base/.agent-plus/SECURITY.md). Use the published tag for upgrades. Follow each project’s local controls.
 
 ## Public research phase
 

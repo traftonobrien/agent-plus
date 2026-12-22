@@ -13,6 +13,7 @@ from pathlib import Path
 
 INTERRUPTS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+# Merge .codex and .claude so Agent+ can add agents beside project settings.
 EXCLUSIVE_ROOTS = {".cursor", ".agent-plus", ".planning"}
 LIBC = ctypes.CDLL(None, use_errno=True)
 

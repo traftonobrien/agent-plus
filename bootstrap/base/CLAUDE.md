@@ -1,5 +1,11 @@
 # Claude Runtime Profile
 
+## Software changes
+
+For every software change, including docs, styles, tests, configuration and incoming or amended PRs, follow the independent review protocol in `.agent-plus/SECURITY.md`. Read local lessons and automatically dispatch agent-plus-security for planning before edits and a fresh independent final review after testing. If the role is unavailable, dispatch a fresh read-only subagent in this chat with the same brief. No local AI client is required. HOLD without independence or evidence. Require a current successful scripts/security_review.py check immediately before PR preparation, every push, opening, updating or recommending a PR. Preserve stricter stops and separate approval. Ordinary conversation needs no dispatch.
+
+For a site or API, set up the web checks in `.agent-plus/SECURITY.md` before the first build. Run them at each committed checkpoint and before delivery. Never replace the site's own tests with a sample.
+
 Apply the task classification in `AGENTS.md`. Use the actually selected Claude model.
 Astra is a Codex profile, not a Claude model.
 

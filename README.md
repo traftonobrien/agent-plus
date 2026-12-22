@@ -10,7 +10,7 @@ For example, if you correct a pitch tag halfway through a study, which results c
 
 ![The controller coordinates sources, code and tests. An independent reviewer challenges the combined work. You decide what to accept and the handoff carries that decision forward.](assets/controller-workflow.svg)
 
-[Try the demo](#try-it-locally) · [Start a project](#quick-start) · [Resume a project](#pick-up-where-you-left-off) · [Upgrade](docs/bootstrap-a-baseball-project.md#check-and-upgrade-agent) · [Release v0.6.0](https://github.com/traftonobrien/agent-plus/releases/tag/v0.6.0)
+[Try the demo](#try-it-locally) · [Start a project](#quick-start) · [Resume a project](#pick-up-where-you-left-off) · [Upgrade](docs/bootstrap-a-baseball-project.md#check-and-upgrade-agent) · [Release v0.6.1](https://github.com/traftonobrien/agent-plus/releases/tag/v0.6.1)
 
 ## Try it locally
 
@@ -71,6 +71,16 @@ An independent reviewer can ask whether the sample excludes hitters who changed 
 [Delegation rules](AI_WORKFLOW.md#direct-model-delegation) · [Ordinary builds](ESSENTIAL_WORK_PROTOCOL.md#ordinary-builds) · [System map](assets/agent-plus-system-map.png)
 
 Your AI tool supplies the models and runs the agents. The optional queue tracks dependencies and file ownership across cooperating local chats. It cannot launch workers or verify their conclusions.
+
+## Review software changes
+
+For software work, one reviewer identifies risks before coding. A fresh reviewer checks the finished change, including files that disappeared from the final diff. The controller checks a local receipt before each PR action. A new commit, changed base or revised policy requires another review.
+
+[Configure project rules and review evidence](bootstrap/base/.agent-plus/SECURITY.md) · [Check Codex and Claude discovery](docs/security-discovery.md)
+
+### Building a website
+
+[Set up site checks](bootstrap/base/.agent-plus/SECURITY.md#web-checks) once. Agent+ reruns scans, access tests and recovery checks before each PR step. Try the [disposable SQLite example](examples/web-security/README.md). For hosted enforcement, [require the GitHub check](docs/github-security.md).
 
 ## Pick up where you left off
 

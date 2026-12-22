@@ -21,6 +21,8 @@ Confirm the project control plane, load bounded context, and route the task to t
 
 ## Allowed actions
 
+For software work in an installation with `.agent-plus/SECURITY.md`, apply that protocol before edits and after testing. Require a current local check before every PR action. Preserve earlier installations' local rules.
+
 1. Use the project startup route once per session. Reuse unchanged context; rerun affected checks when controls change.
 2. Resolve the existing task and its current handoff before creating work. Classify the request through
    project `AGENTS.md`. A routine lookup, correction or restart does not become new research or discovery.

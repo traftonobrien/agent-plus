@@ -1,0 +1,50 @@
+name: Agent Plus Security
+
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    name: Agent Plus Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      CANDIDATE_SHA: ${{ github.sha }}
+    steps:
+      - name: Check out trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BASE_SHA }}
+          path: trusted
+          persist-credentials: false
+      - name: Check out proposed merge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run checks from trusted base
+        shell: bash
+        run: |
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Expected a base SHA and a proposed merge SHA.' >&2
+            exit 1
+          fi
+          test "$(git -C trusted rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
+          git -C candidate merge-base --is-ancestor "$BASE_SHA" HEAD
+          if [[ ! -f trusted/.agent-plus/web.json || ! -f trusted/.agent-plus/web_tests.py ]]; then
+            echo 'Commit the web policy and test driver to the trusted base branch first.' >&2
+            exit 1
+          fi
+          check_home=$(mktemp -d)
+          trap 'rm -rf -- "$check_home"' EXIT
+          env -i HOME="$check_home" PATH=/usr/bin:/bin:/usr/local/bin \
+            python3 -I -B trusted/scripts/web_checks.py --repo candidate --base "$BASE_SHA"

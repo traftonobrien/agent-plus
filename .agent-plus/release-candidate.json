@@ -1,7 +1,7 @@
 {
   "schema_version": "agent-plus-release-candidate/v2",
-  "current_version": "0.5.2",
-  "candidate_version": "0.6.0",
-  "base_commit": "ace46be4e3c0c301ce39ff0bf9116a11003ec08c",
-  "manifest_path": ".planning/essential-tasks/2026-12-16-controller-scope.txt"
+  "current_version": "0.6.0",
+  "candidate_version": "0.6.1",
+  "base_commit": "9f998825e90195b47e3506fb327bd3cfcf5e7682",
+  "manifest_path": ".planning/essential-tasks/2026-12-21-security-scope.txt"
 }

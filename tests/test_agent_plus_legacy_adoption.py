@@ -92,13 +92,7 @@ class AgentPlusLegacyAdoptionTests(unittest.TestCase):
         for relative in manifest["managed_files"]:
             destination = target / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source / relative, destination)
-            if relative in {
-                "scripts/ai-context.sh",
-                "scripts/agent-plus-doctor.sh",
-                "scripts/active_chain_guard.py",
-            }:
-                destination.chmod(0o755)
+            shutil.copy2(source / relative, destination)
         hook = target / ".agent-plus/project-startup-check.sh"
         hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         hook.chmod(0o755)
@@ -123,7 +117,13 @@ class AgentPlusLegacyAdoptionTests(unittest.TestCase):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         for relative in (
             ".agent-plus/active-chain-example.json",
+            ".agent-plus/SECURITY.md",
+            ".agent-plus/security-defaults.json",
+            ".claude/agents/agent-plus-security.md",
+            ".codex/agents/agent-plus-security.toml",
+            "scripts/web_checks.py",
             "scripts/active_chain_guard.py",
+            "scripts/security_review.py",
         ):
             (target / relative).unlink()
             manifest["managed_files"].pop(relative)
@@ -311,7 +311,7 @@ class AgentPlusLegacyAdoptionTests(unittest.TestCase):
                 (target / ".agent-plus/install-manifest.json").read_text(encoding="utf-8")
             )
             self.assertEqual(manifest["schema_version"], "agent-plus-install/v2")
-            self.assertEqual(manifest["managed_set_id"], "agent-plus-active-chain-v1")
+            self.assertEqual(manifest["managed_set_id"], "agent-plus-security-review-v1")
             self.assertTrue((target / "scripts/active_chain_guard.py").is_file())
             self.assertTrue((target / ".agent-plus/active-chain-example.json").is_file())
             for relative in (

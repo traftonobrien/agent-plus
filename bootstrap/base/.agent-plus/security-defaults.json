@@ -1,0 +1,26 @@
+{
+  "repository": ".",
+  "base": "refs/remotes/origin/main",
+  "protected": ["main", "master"],
+  "operations": ["prepare-pr", "push", "open", "update", "incoming"],
+  "archive": "~/.agent-plus-security",
+  "guides": [".agent-plus/PROJECT.md"],
+  "catalog": {
+    "CHANGE": "Inspect the net change and every outgoing commit, including deletions, for scope and exposure.",
+    "NORMAL": "Observe the allowed action and its stored and returned effects.",
+    "DENY": "Verify an unrelated or revoked actor cannot read or change protected state.",
+    "RECOVER": "Interrupt and retry. Verify the final state and recovery path.",
+    "DATA": "Check stored and returned fields, migration and rollback with fictional records.",
+    "DELIVERY": "Inspect dependency origin, build privileges, generated files and delivery settings.",
+    "REPLAY": "Repeat a sensitive operation and verify the intended effect occurs only once."
+  },
+  "required": ["CHANGE"],
+  "rules": [
+    ["HIGH", "auth|access|permission|session|password|token|login|sign.in|identity", ["DENY"]],
+    ["HIGH", "upload|storage|migrat|\\.sql$|schema|database", ["DATA"]],
+    ["HIGH", "package(-lock)?\\.json|requirements|pyproject|lock$|docker|config|workflow|\\.env|\\.sh$|dependencies|go\\.mod|cargo\\.toml", ["DELIVERY"]],
+    ["HIGH", "api/|server/|cookie|privacy|export", ["DENY", "DATA"]],
+    ["CRITICAL", "payment|billing|refund|checkout|webhook", ["REPLAY"]],
+    ["CRITICAL", "security|privileg|admin|deploy|\\.github/|publish|secret|service.role", ["DELIVERY", "DENY"]]
+  ]
+}

@@ -36,7 +36,8 @@ MANIFEST_V1_KEYS = frozenset(
 )
 MANIFEST_KEYS = MANIFEST_V1_KEYS | {"managed_set_id"}
 LEGACY_MANAGED_SET_ID = "agent-plus-releases-0.2.0-0.3.0"
-CURRENT_MANAGED_SET_ID = "agent-plus-active-chain-v1"
+ACTIVE_CHAIN_MANAGED_SET_ID = "agent-plus-active-chain-v1"
+CURRENT_MANAGED_SET_ID = "agent-plus-security-review-v1"
 LEGACY_MANIFEST_VERSIONS = frozenset({"0.2.0", "0.3.0"})
 LEGACY_MANAGED_FILES = frozenset(
     {
@@ -55,12 +56,24 @@ LEGACY_MANAGED_FILES = frozenset(
         "tests/test_interface_consumer_guard.py",
     }
 )
-CURRENT_MANAGED_FILES = LEGACY_MANAGED_FILES | {
+ACTIVE_CHAIN_MANAGED_FILES = LEGACY_MANAGED_FILES | {
     ".agent-plus/active-chain-example.json",
     "scripts/active_chain_guard.py",
 }
+SECURITY_REVIEW_MANAGED_FILES = frozenset(
+    {
+        ".agent-plus/SECURITY.md",
+        ".agent-plus/security-defaults.json",
+        ".claude/agents/agent-plus-security.md",
+        ".codex/agents/agent-plus-security.toml",
+        "scripts/web_checks.py",
+        "scripts/security_review.py",
+    }
+)
+CURRENT_MANAGED_FILES = ACTIVE_CHAIN_MANAGED_FILES | SECURITY_REVIEW_MANAGED_FILES
 MANAGED_SET_REGISTRY = {
     LEGACY_MANAGED_SET_ID: LEGACY_MANAGED_FILES,
+    ACTIVE_CHAIN_MANAGED_SET_ID: ACTIVE_CHAIN_MANAGED_FILES,
     CURRENT_MANAGED_SET_ID: CURRENT_MANAGED_FILES,
 }
 REQUIRED_EXECUTABLES = frozenset(
@@ -68,6 +81,7 @@ REQUIRED_EXECUTABLES = frozenset(
         "scripts/ai-context.sh",
         "scripts/agent-plus-doctor.sh",
         "scripts/active_chain_guard.py",
+        "scripts/security_review.py",
     }
 )
 ADOPTION_KEYS = frozenset(
@@ -134,6 +148,7 @@ def _managed_sources(source: Path, profile: str) -> dict[str, Path]:
         ".agent-plus/active-chain-example.json": base
         / ".agent-plus"
         / "active-chain-example.json",
+        **{relative: base / relative for relative in SECURITY_REVIEW_MANAGED_FILES},
     }
 
 
@@ -191,6 +206,8 @@ def _open_dir_at(parent_fd: int, name: str, *, create: bool = False) -> int:
             pass
         except OSError as exc:
             raise _os_failure(f"Cannot create directory {name}", exc) from exc
+        else:
+            _fsync(parent_fd, f"parent of created directory {name}")
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     try:
         fd = os.open(name, flags, dir_fd=parent_fd)
@@ -1394,7 +1411,7 @@ def _commit(fs: TransactionFilesystem, workspace: TransactionWorkspace, journal:
     for relative in journal["commit_files"]:
         source_fd = workspace.source_file("stage", relative)
         try:
-            parent, leaf = fs.target_parent(relative)
+            parent, leaf = fs.target_parent(relative, create=relative in candidate_only)
             try:
                 expected = journal["candidate_managed_files"].get(relative, journal["candidate_manifest_sha256"])
                 if relative in candidate_only:
@@ -1466,8 +1483,6 @@ def _preflight_candidate_only_destinations(
     fs: TransactionFilesystem, candidate_only_files: list[str]
 ) -> None:
     for relative in candidate_only_files:
-        parent, _ = fs.target_parent(relative)
-        os.close(parent)
         if fs.target_entry_exists(relative):
             raise ManagerError(f"Refusing to overwrite unmanaged destination: {relative}")
 

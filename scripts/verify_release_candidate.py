@@ -39,6 +39,15 @@ STATIC_FILES = (
     "scripts/verify_release_candidate.py",
 )
 RUFF_FILES = STATIC_FILES + (
+    "bootstrap/base/scripts/web_checks.py",
+    "examples/web-security/check.py",
+    "tests/test_security_github.py",
+    "tests/test_web_checks.py",
+    "tests/test_web_example.py",
+    "bootstrap/base/scripts/security_review.py",
+    "scripts/rehearse_security.py",
+    "tests/test_security_review.py",
+    "tests/test_security_lifecycle.py",
     "scripts/project-work",
     "tests/test_project_work.py",
     "examples/first_build.py",

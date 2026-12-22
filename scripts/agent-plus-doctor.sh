@@ -19,7 +19,8 @@ root = Path(os.environ["TARGET_DIR"])
 legacy_schema = "agent-plus-install/v1"
 current_schema = "agent-plus-install/v2"
 legacy_set_id = "agent-plus-releases-0.2.0-0.3.0"
-current_set_id = "agent-plus-active-chain-v1"
+active_chain_set_id = "agent-plus-active-chain-v1"
+current_set_id = "agent-plus-security-review-v1"
 base_keys = {
     "schema_version",
     "agent_plus_version",
@@ -42,15 +43,27 @@ legacy_files = {
     "scripts/agent-plus-doctor.sh",
     "tests/test_interface_consumer_guard.py",
 }
+active_chain_files = legacy_files | {
+    ".agent-plus/active-chain-example.json",
+    "scripts/active_chain_guard.py",
+}
 managed_sets = {
     legacy_set_id: legacy_files,
-    current_set_id: legacy_files
-    | {".agent-plus/active-chain-example.json", "scripts/active_chain_guard.py"},
+    active_chain_set_id: active_chain_files,
+    current_set_id: active_chain_files | {
+        ".agent-plus/SECURITY.md",
+        ".agent-plus/security-defaults.json",
+        ".claude/agents/agent-plus-security.md",
+        ".codex/agents/agent-plus-security.toml",
+        "scripts/web_checks.py",
+        "scripts/security_review.py",
+    },
 }
 required_executables = {
     "scripts/ai-context.sh",
     "scripts/agent-plus-doctor.sh",
     "scripts/active_chain_guard.py",
+    "scripts/security_review.py",
 }
 
 def no_duplicates(pairs):

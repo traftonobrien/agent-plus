@@ -15,7 +15,7 @@ scripts/agent-plus init \
   --github-actions
 ```
 
-[Choose a profile](first-run.md#choose-one-profile) before initialization. Omit `--github-actions` for local-only setup. Run status and doctor against the same target, then open that project and [start the first chat](first-run.md#hand-the-idea-to-your-chat). Optional skills below can be added later.
+[Choose a profile](first-run.md#choose-one-profile) before initialization. Omit `--github-actions` for local-only setup. This option includes the [web security workflow](github-security.md). Configure the [site tests](../bootstrap/base/.agent-plus/SECURITY.md#web-checks) on the trusted base before using it. Run status and doctor against the same target, then open that project and [start the first chat](first-run.md#hand-the-idea-to-your-chat). Optional skills below can be added later.
 
 Install the discovery skill when the project may begin with an unclear idea:
 
@@ -190,3 +190,7 @@ Agent+ upgrades preserve this file.
 ## Use the profiles
 
 Read `.agent-plus/PROFILE.md` after initialization. It adds only the gates relevant to the project type. The project owner still defines its research contract, source authorization, and claim ceiling.
+
+## Software security review
+
+All profiles install the [review protocol](../bootstrap/base/.agent-plus/SECURITY.md), case defaults, local validator and two project roles. Only software work activates the route. Existing installations keep their project-owned rules. Review the optional security.json adapter and run the policy command before development. Use the current chat’s subagents. The [native client checks](security-discovery.md) are optional. No trust, hooks, default models or account settings change. A collision at a new managed path stops installation. Resolve ownership separately. Recovery may leave empty agent directories.

@@ -193,7 +193,13 @@ class AgentPlusLifecycleTests(unittest.TestCase):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         for relative in (
             ".agent-plus/active-chain-example.json",
+            ".agent-plus/SECURITY.md",
+            ".agent-plus/security-defaults.json",
+            ".claude/agents/agent-plus-security.md",
+            ".codex/agents/agent-plus-security.toml",
             "scripts/active_chain_guard.py",
+            "scripts/security_review.py",
+            "scripts/web_checks.py",
         ):
             (target / relative).unlink()
             manifest["managed_files"].pop(relative)
@@ -359,18 +365,20 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                 self.initialize(root)
                 self.downgrade_to_v1(root)
                 create = manager._create_for_upgrade
+                relative = ".agent-plus/active-chain-example.json"
 
-                def interrupt(*args: Any, publish: Any = create) -> None:
+                def interrupt(*args: Any, publish: Any = create, target_path: str = relative) -> None:
                     publish(*args)
-                    raise KeyboardInterrupt
+                    if args[4] == target_path:
+                        raise KeyboardInterrupt
 
                 with (
                     mock.patch.object(manager, "_create_for_upgrade", side_effect=interrupt),
                     self.assertRaises(KeyboardInterrupt),
                 ):
                     manager.upgrade(root)
-                relative = ".agent-plus/active-chain-example.json"
                 path = root / relative
+                self.assertTrue(path.is_file())
                 self.assertNotIn(relative, self.journal(root)["committed_files"])
                 if change == "unchanged":
                     self.run_command("recover", "--target", str(root))
@@ -385,8 +393,7 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                         path.write_text("owner edit")
                     else:
                         transaction = root / ".agent-plus/.transactions" / self.journal(root)["transaction_id"]
-                        for witness in transaction.glob("adding-*"):
-                            witness.unlink()
+                        (transaction / manager._witness_name("adding", relative)).unlink()
                     identity = path.stat().st_ino, path.read_bytes()
                     for _ in range(2):
                         self.run_command("recover", "--target", str(root), expected=1)
@@ -631,7 +638,7 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                 (target / ".agent-plus/install-manifest.json").read_text(encoding="utf-8")
             )
             self.assertEqual(manifest["schema_version"], "agent-plus-install/v2")
-            self.assertEqual(manifest["managed_set_id"], "agent-plus-active-chain-v1")
+            self.assertEqual(manifest["managed_set_id"], "agent-plus-security-review-v1")
             for relative in (
                 ".agent-plus/active-chain-example.json",
                 "scripts/active_chain_guard.py",
@@ -662,7 +669,7 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                 self.downgrade_to_v1(target, version)
                 status = self.run_command("status", "--target", str(target), expected=3)
                 self.assertIn("UPDATE_AVAILABLE", status.stdout)
-                self.assertIn("managed_set=agent-plus-active-chain-v1", status.stdout)
+                self.assertIn("managed_set=agent-plus-security-review-v1", status.stdout)
                 self.run_command("doctor", "--target", str(target))
                 copied_doctor = subprocess.run(
                     [str(target / "scripts/agent-plus-doctor.sh"), "--target", str(target)],
@@ -777,7 +784,7 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                 (target / ".agent-plus/install-manifest.json").read_text(encoding="utf-8")
             )
             self.assertEqual(manifest["schema_version"], "agent-plus-install/v2")
-            self.assertEqual(manifest["managed_set_id"], "agent-plus-active-chain-v1")
+            self.assertEqual(manifest["managed_set_id"], "agent-plus-security-review-v1")
             self.assertEqual(owned.read_text(encoding="utf-8"), "project-owned-state\n")
             self.assertTrue((target / "scripts/active_chain_guard.py").is_file())
             self.assertTrue((target / ".agent-plus/active-chain-example.json").is_file())
@@ -846,18 +853,15 @@ class AgentPlusLifecycleTests(unittest.TestCase):
             target.mkdir()
             self.initialize(target)
             self.downgrade_to_v1(target)
-            calls = 0
             real_create = manager._create_for_upgrade
 
-            def fail_second_create(*args: Any, **kwargs: Any) -> str:
-                nonlocal calls
-                calls += 1
-                if calls == 2:
+            def fail_active_chain_command(*args: Any) -> None:
+                if args[4] == "scripts/active_chain_guard.py":
                     raise manager.ManagerError("injected candidate-only commit failure")
-                return real_create(*args, **kwargs)
+                real_create(*args)
 
             with (
-                mock.patch.object(manager, "_create_for_upgrade", side_effect=fail_second_create),
+                mock.patch.object(manager, "_create_for_upgrade", side_effect=fail_active_chain_command),
                 self.assertRaises(manager.ManagerError),
             ):
                 manager.upgrade(target)
@@ -909,18 +913,15 @@ class AgentPlusLifecycleTests(unittest.TestCase):
             self.initialize(target)
             self.downgrade_to_v1(target)
             before = self.installation_snapshot(target)
-            calls = 0
             real_create = manager._create_for_upgrade
 
-            def fail_second_create(*args: Any, **kwargs: Any) -> str:
-                nonlocal calls
-                calls += 1
-                if calls == 2:
+            def fail_active_chain_command(*args: Any) -> None:
+                if args[4] == "scripts/active_chain_guard.py":
                     raise manager.ManagerError("injected candidate-only commit failure")
-                return real_create(*args, **kwargs)
+                real_create(*args)
 
             with (
-                mock.patch.object(manager, "_create_for_upgrade", side_effect=fail_second_create),
+                mock.patch.object(manager, "_create_for_upgrade", side_effect=fail_active_chain_command),
                 self.assertRaises(manager.ManagerError),
             ):
                 manager.upgrade(target)
@@ -928,7 +929,16 @@ class AgentPlusLifecycleTests(unittest.TestCase):
             self.assertEqual(journal["schema_version"], "agent-plus-upgrade-transaction/v3")
             self.assertEqual(
                 journal["candidate_only_files"],
-                [".agent-plus/active-chain-example.json", "scripts/active_chain_guard.py"],
+                [
+                    ".agent-plus/SECURITY.md",
+                    ".agent-plus/active-chain-example.json",
+                    ".agent-plus/security-defaults.json",
+                    ".claude/agents/agent-plus-security.md",
+                    ".codex/agents/agent-plus-security.toml",
+                    "scripts/active_chain_guard.py",
+                    "scripts/security_review.py",
+                    "scripts/web_checks.py",
+                ],
             )
             self.assertTrue((target / ".agent-plus/active-chain-example.json").is_file())
             manager.recover(target)

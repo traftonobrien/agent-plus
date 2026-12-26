@@ -48,6 +48,23 @@ class ProjectWorkTests(unittest.TestCase):
         self.assertTrue(result.stderr.strip())
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_active_writers_take_priority_over_readers(self):
+        (self.root / "shared").write_text("input")
+        self.plan("reading", {"reader": task(inputs=["shared"])})
+        self.claim("reading", "reader")
+        self.plan("writing", {"writer": task(writes=["report"])})
+        self.claim("writing", "writer")
+        states = self.plan("more", {
+            "both": task(writes=["shared", "report/page"]),
+            "near": task(writes=["reports"]),
+        })
+        self.assertIn("writing/writer", states["both"]["blocked_by"])
+        reads = self.plan("readers", {"read": task(inputs=["shared"])})
+        self.assertEqual(reads["read"]["state"], "ready")
+        self.assertEqual(states["near"]["state"], "ready")
+        other = self.plan("another", {"replace": task(writes=["shared"])})
+        self.assertIn("reading/reader", other["replace"]["blocked_by"])
+
     def test_plan_limit_is_utf8_bytes(self):
         text = json.dumps({"job": task(goal="café")}, ensure_ascii=False)
         limit = 1_048_576

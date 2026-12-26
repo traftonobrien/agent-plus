@@ -14,6 +14,10 @@ def task(**fields):
     return {"goal": "Make a synthetic artifact", "check": "Inspect the artifact", **fields}
 
 
+def build_plan(features):
+    return {**features, "integrate": task(needs=list(features)), "verify": task(needs=["integrate"])}
+
+
 class ProjectWorkTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -55,6 +59,9 @@ class ProjectWorkTests(unittest.TestCase):
 
     def plan(self, name, tasks, root=None):
         return self.ok("plan", name, root=root, stdin=json.dumps(tasks))["tasks"]
+
+    def plan_build(self, name, tasks, root=None):
+        return self.ok("plan", name, "--build", root=root, stdin=json.dumps(tasks))["tasks"]
 
     def claim(self, name, expected_id, root=None):
         jobs = self.ok("next", name, root=root)["jobs"]
@@ -216,6 +223,187 @@ class ProjectWorkTests(unittest.TestCase):
         self.assertEqual({job["id"] for job in batch + final}, {"a", "b", "c"})
         self.assertEqual(len({job["ticket"] for job in batch + final}), 3)
 
+    def test_overview_uses_only_recorded_state_in_the_exact_root(self):
+        nested = self.root / "nested"
+        nested.mkdir()
+        self.assertEqual(self.ok("overview"), {"open": [], "recorded_complete": 0})
+        self.plan_build("active", build_plan({
+            "z-running": task(goal="private goal", check="private check"),
+            "a-running": task(context=["private.txt"]),
+            "finished": task(),
+            "waiting": task(needs=["z-running"]),
+        }))
+        (self.root / "private.txt").write_text("private excerpt")
+        jobs = self.ok("next", "active", "--limit", "3")["jobs"]
+        self.ok("finish", "active", "finished", jobs[2]["ticket"], "private result")
+        self.plan_build("closed-private-name", build_plan({"write": task(writes=["output.txt"])}))
+        closed = self.claim("closed-private-name", "write")
+        output = self.root / "output.txt"
+        output.write_text("original")
+        self.ok("finish", "closed-private-name", "write", closed["ticket"], "private result")
+        for stage in ("integrate", "verify"):
+            job = self.claim("closed-private-name", stage)
+            self.ok("finish", "closed-private-name", stage, job["ticket"], "private result")
+        output.unlink()
+        output.mkdir()
+        self.plan_build("idle", build_plan({"todo": task()}))
+        self.plan_build("active", build_plan({"other": task()}), root=nested)
+        self.claim("active", "other", root=nested)
+        self.plan("ordinary-open", {"work": task()})
+        self.plan("ordinary-done", {"work": task()})
+        ordinary = self.claim("ordinary-done", "work")
+        self.ok("finish", "ordinary-done", "work", ordinary["ticket"], "private result")
+
+        self.assertEqual(self.ok("overview"), {
+            "open": [
+                {"name": "active", "running": ["a-running", "z-running"], "remaining": 5},
+                {"name": "idle", "running": [], "remaining": 3},
+            ],
+            "recorded_complete": 1,
+        })
+        self.assertEqual(self.ok("overview", root=nested), {
+            "open": [{"name": "active", "running": ["other"], "remaining": 3}],
+            "recorded_complete": 0,
+        })
+        self.assertEqual(self.ok("list"), {
+            "plans": ["active", "closed-private-name", "idle", "ordinary-done", "ordinary-open"],
+        })
+        self.assertEqual(self.ok("status", "closed-private-name")["tasks"]["write"]["state"], "blocked")
+
+    def test_optional_kind_appears_only_on_explicit_claims(self):
+        kinds = ("build", "batch", "research", "debug", "architecture", "visual", "challenge", "controller")
+        plan = {kind: task(kind=kind) for kind in kinds}
+        plan["legacy"] = task()
+        self.assertNotIn("kind", self.plan("kinds", plan)["build"])
+        jobs = {job["id"]: job for job in self.ok("next", "kinds", "--limit", "100")["jobs"]}
+        self.assertEqual({kind: jobs[kind]["kind"] for kind in kinds}, {kind: kind for kind in kinds})
+        self.assertEqual(set(jobs["legacy"]), {"id", "ticket", "goal", "check", "writes", "inputs", "context", "results"})
+        for kind in (None, 1, [], {}, "Build", "unknown"):
+            with self.subTest(kind=kind):
+                self.assert_error(self.run_cli("plan", "invalid", stdin=json.dumps({"job": task(kind=kind)})))
+        result = self.run_cli("plan", "invalid", stdin=json.dumps({"review": task(kind="challenge", writes=["out"])}))
+        self.assert_error(result)
+        self.assertIn("challenge tasks cannot declare writes", result.stderr)
+
+    def test_build_claims_obey_locks_and_dependency_waves(self):
+        self.plan("lock", {"holder": task(writes=["shared.txt"])})
+        held = self.claim("lock", "holder")
+        self.plan_build("build", {
+            "integrate": task(kind="controller", needs=["alpha", "beta"]),
+            "verify": task(kind="controller", needs=["integrate"]),
+            "alpha": task(kind="build", writes=["shared.txt"]),
+            "beta": task(),
+        })
+
+        beta, = self.ok("next", "build", "--build", "--limit", "10")["jobs"]
+        self.assertEqual(beta["id"], "beta")
+        self.assertNotIn("kind", beta)
+        self.assertEqual(self.ok("status", "build", "--build"), self.ok("status", "build"))
+        self.assertEqual(self.ok("next", "build", "--build", "--task", "integrate"), {"jobs": []})
+        self.ok("release", "lock", "holder", held["ticket"])
+        alpha, = self.ok("next", "build", "--build", "--limit", "10")["jobs"]
+        self.assertEqual((alpha["id"], alpha["kind"]), ("alpha", "build"))
+        (self.root / "shared.txt").write_text("synthetic output")
+        self.ok("finish", "build", "alpha", alpha["ticket"], "alpha checked")
+        self.assertEqual(self.ok("next", "build", "--build"), {"jobs": []})
+        self.ok("finish", "build", "beta", beta["ticket"], "beta checked")
+        integrate, = self.ok("next", "build", "--build", "--limit", "10")["jobs"]
+        self.assertEqual((integrate["id"], integrate["kind"]), ("integrate", "controller"))
+        self.assertEqual(integrate["results"], {"alpha": "alpha checked", "beta": "beta checked"})
+        self.ok("finish", "build", "integrate", integrate["ticket"], "integration checked")
+        verify, = self.ok("next", "build", "--build", "--limit", "10")["jobs"]
+        self.assertEqual((verify["id"], verify["results"]), ("verify", {"integrate": "integration checked"}))
+
+    def test_build_claim_requires_explicit_selection_for_stale_task(self):
+        source = self.root / "source.txt"
+        source.write_text("first version")
+        self.plan_build("build", build_plan({"a": task(context=[source.name]), "b": task()}))
+        first = self.claim("build", "a")
+        self.ok("finish", "build", "a", first["ticket"], "checked first version")
+        source.write_text("second version")
+        other, = self.ok("next", "build", "--build", "--limit", "10")["jobs"]
+        self.assertEqual(other["id"], "b")
+        self.assertEqual(self.ok("next", "build", "--build"), {"jobs": []})
+        self.assertEqual(self.ok("status", "build", "--build")["tasks"]["a"]["state"], "stale")
+        second, = self.ok("next", "build", "--build", "--task", "a")["jobs"]
+        self.assertEqual(second["context"], {source.name: "second version"})
+        self.ok("finish", "build", "a", second["ticket"], "checked second version")
+        source.write_text("third version")
+        self.assertEqual(self.ok("next", "build"), {"jobs": []})
+        third, = self.ok("next", "build", "--task", "a")["jobs"]
+        self.assertEqual(third["id"], "a")
+        self.assertEqual(third["context"], {source.name: "third version"})
+
+    def test_ordinary_release_drops_previous_result_even_if_bytes_restored(self):
+        self.plan("plain", {"a": task(writes=["file"]), "b": task(needs=["a"])})
+        output = self.root / "file"
+        for name in ("a", "b"):
+            job = self.claim("plain", name)
+            output.write_text("first")
+            self.ok("finish", "plain", name, job["ticket"], "done")
+        output.write_text("changed")
+        job = self.claim("plain", "a")
+        output.write_text("first")
+        self.ok("release", "plain", "a", job["ticket"])
+        status = self.ok("status", "plain")["tasks"]
+        self.assertEqual((status["a"]["state"], status["b"]["state"]), ("ready", "waiting"))
+        self.claim("plain", "a")
+
+    def test_build_guard_rejects_saved_ordinary_and_malformed_plans_before_claiming(self):
+        self.plan("ordinary", {"a": task(writes=["shared.txt"]), "b": task()})
+        existing = self.claim("ordinary", "a")
+        self.plan("waiting", {"write": task(writes=["shared.txt"])})
+        before = self.ok("status", "ordinary")
+        result = self.run_cli("next", "ordinary", "--build", "--task", "b")
+        self.assert_error(result)
+        self.assertIn("use a build plan", result.stderr)
+        self.assert_error(self.run_cli("status", "ordinary", "--build"))
+        self.assertEqual(self.ok("status", "ordinary"), before)
+        self.assertEqual(self.ok("next", "waiting"), {"jobs": []})
+        self.ok("release", "ordinary", "a", existing["ticket"])
+        self.assertEqual(len(self.ok("next", "ordinary", "--limit", "2")["jobs"]), 2)
+
+        plans = {
+            "no-features": {"integrate": task(), "verify": task(needs=["integrate"])},
+            "missing-feature": {"a": task(), "b": task(), "integrate": task(needs=["a"]),
+                                "verify": task(needs=["integrate"])},
+            "extra-verify-parent": {"a": task(), "integrate": task(needs=["a"]),
+                                    "verify": task(needs=["integrate", "a"])},
+            "stage-before-feature": {"integrate": task(), "verify": task(needs=["integrate"]),
+                                     "a": task(needs=["verify"])},
+        }
+        for name, plan in plans.items():
+            with self.subTest(name=name):
+                initial = self.plan(name, plan)
+                result = self.run_cli("next", name, "--build", "--limit", "10")
+                self.assert_error(result)
+                self.assertIn("use a build plan", result.stderr)
+                self.assertEqual(self.ok("status", name)["tasks"], initial)
+
+    def test_identical_graph_obeys_registered_mode(self):
+        graph = build_plan({"write": task(writes=["item"])})
+        self.plan("plain", graph)
+        self.plan_build("controller", graph)
+        self.assertEqual([p["name"] for p in self.ok("overview")["open"]], ["controller"])
+        for name, mode in (("plain", ["--build"]), ("controller", [])):
+            self.assert_error(self.run_cli("plan", name, *mode, stdin=json.dumps(graph)))
+        self.assert_error(self.run_cli("next", "plain", "--build"))
+        job = self.claim("plain", "write")
+        self.ok("release", "plain", "write", job["ticket"])
+        self.claim("plain", "write")
+        current = self.ok("status", "plain")["tasks"]["write"]["claim"]
+        self.ok("recover", "plain", "write", current, "--confirmed-stopped")
+        job = self.claim("plain", "write")
+        output = self.root / "item"
+        output.write_text("first")
+        self.ok("finish", "plain", "write", job["ticket"], "checked")
+        output.write_text("changed")
+        job = self.claim("plain", "write")
+        self.ok("release", "plain", "write", job["ticket"])
+        job = self.claim("controller", "write")
+        self.ok("release", "controller", "write", job["ticket"])
+        self.assertEqual(self.ok("next", "controller")["jobs"], [])
+
     def test_invalid_plans_do_not_reserve_name(self):
         invalid = {
             "cycle": {"a": task(needs=["b"]), "b": task(needs=["a"])},
@@ -336,6 +524,149 @@ class ProjectWorkTests(unittest.TestCase):
         state = self.ok("status", "first")["tasks"]["plot"]
         self.assertEqual(state["state"], "busy")
         self.assertNotIn("result", state)
+
+    def test_build_guide_reports_only_declarations_and_safe_reasons(self):
+        source = self.root / "approved"
+        source.write_text("private excerpt")
+        self.plan_build("build", build_plan({
+            "make": task(context=["approved"], inputs=["pointer"], writes=["output"], kind="research",
+                         goal="private goal", check="private check"),
+            "use": task(needs=["make"]),
+        }))
+        guides = self.ok("guide", "build")["tasks"]
+        self.assertIn("pointer", guides["make"]["reason"])
+        self.assertIn("make", guides["use"]["reason"])
+        (self.root / "pointer").write_text("private input")
+        job = self.claim("build", "make")
+        running = self.ok("guide", "build")
+        self.assertEqual(running["tasks"]["make"], {
+            "state": "running", "writes": ["output"], "needs": [],
+            "inputs": ["pointer", "approved"], "kind": "research",
+        })
+        self.assertEqual(running["tasks"]["use"]["kind"], "build")
+        self.assertEqual(running["tasks"]["integrate"]["kind"], "controller")
+        self.assertEqual(running["tasks"]["verify"]["kind"], "controller")
+        claim = self.ok("status", "build")["tasks"]["make"]["claim"]
+        for private in (job["ticket"], claim, "private", str(self.root)):
+            self.assertNotIn(private, json.dumps(running))
+
+        output = self.root / "output"
+        output.write_text("made")
+        self.ok("finish", "build", "make", job["ticket"], "private result")
+        job = self.claim("build", "use")
+        self.ok("finish", "build", "use", job["ticket"], "private result")
+        done = self.ok("guide", "build")["tasks"]["make"]
+        self.assertEqual(done["state"], "done")
+        self.assertNotIn("result", done)
+        self.plan("private-competitor", {"private-job": task(writes=["output"])})
+        rival = self.claim("private-competitor", "private-job")
+        busy = self.ok("guide", "build")["tasks"]["make"]
+        self.assertEqual(busy["state"], "busy")
+        self.assertIn("reservation", busy["reason"])
+        self.assertNotIn("private", json.dumps(busy))
+        self.ok("release", "private-competitor", "private-job", rival["ticket"])
+        self.assert_error(self.run_cli("guide", "private-competitor"))
+
+        source.write_text("revised excerpt")
+        stale = self.ok("guide", "build")["tasks"]["make"]
+        self.assertEqual(stale["state"], "stale")
+        self.assertIn("approved", stale["reason"])
+        job, = self.ok("next", "build", "--task", "make")["jobs"]
+        self.ok("release", "build", "make", job["ticket"])
+        self.assertIn("Interrupted", self.ok("guide", "build")["tasks"]["make"]["reason"])
+        job, = self.ok("next", "build", "--task", "make")["jobs"]
+        self.ok("finish", "build", "make", job["ticket"], "private result")
+        stale = self.ok("guide", "build")["tasks"]["use"]
+        self.assertEqual(stale["state"], "stale")
+        self.assertIn("Dependency changed: make", stale["reason"])
+
+        source.unlink()
+        private_path = self.home / "private-target"
+        private_path.write_text("private data")
+        source.symlink_to(private_path)
+        blocked = self.ok("guide", "build")["tasks"]["make"]
+        self.assertEqual(blocked["state"], "blocked")
+        self.assertIn("approved", blocked["reason"])
+        self.assertNotIn(str(private_path), json.dumps(blocked))
+
+    def test_build_guide_limits_lessons_to_related_current_verified_builds(self):
+        shared = self.root / "shared"
+        shared.write_text("source material")
+        (self.root / "other").write_text("different source")
+        self.plan_build("new", build_plan({"a": task(context=["shared"])}))
+
+        def save(name, source, result, *, ordinary=False, root=None):
+            graph = build_plan({"a": task(inputs=[source])})
+            register = self.plan if ordinary else self.plan_build
+            register(name, graph, root=root)
+            for stage in ("a", "integrate", "verify"):
+                job = self.claim(name, stage, root=root)
+                self.ok("finish", name, stage, job["ticket"], result, root=root)
+
+        for name in ("first", "second", "third", "fourth"):
+            save(name, "shared", f"Reuse: touch {name}")
+        save("no-prefix", "shared", "Private uncurated result")
+        save("unrelated", "other", "Reuse: unrelated")
+        save("ordinary", "shared", "Reuse: ordinary", ordinary=True)
+        nested = self.root / "nested"
+        nested.mkdir()
+        (nested / "shared").write_text("source material")
+        save("nested", "shared", "Reuse: another root", root=nested)
+        self.assertEqual(self.ok("guide", "new")["lessons"], [
+            {"source": name, "candidate": f"touch {name}"} for name in ("fourth", "third", "second")
+        ])
+        self.assertFalse((self.root / "fourth").exists())
+        self.assertNotIn("fourth", [r["source"] for r in self.ok("guide", "fourth")["lessons"]])
+        self.plan("competing", {"write": task(writes=["shared"])})
+        job = self.claim("competing", "write")
+        self.assertEqual(self.ok("guide", "new")["lessons"], [])
+        self.ok("release", "competing", "write", job["ticket"])
+        shared.write_text("changed")
+        self.assertEqual(self.ok("guide", "new")["lessons"], [])
+
+    def test_build_metrics_track_only_committed_queue_actions_and_reported_marks(self):
+        self.plan("ordinary", {"one": task()})
+        self.claim("ordinary", "one")
+        empty = self.ok("metrics")
+        self.assertTrue(all(value in (0, None) for value in empty.values()))
+        self.assert_error(self.run_cli("metrics", "ordinary"))
+        self.assert_error(self.run_cli("mark", "ordinary", "review-pass"))
+        self.assert_error(self.run_cli("mark", "build", "review-pass"))
+        self.plan_build("build", build_plan({"a": task(), "b": task()}))
+        self.assert_error(self.run_cli("mark", "build", "claims"))
+        self.assertEqual(self.ok("mark", "build", "review-block")["first_block"], 1)
+        for event in ("review-pass", "correction", "owner-question", "lesson-used", "unnecessary-worker"):
+            self.ok("mark", "build", event)
+        self.ok("mark", "build", "review-pass")
+        a, b = self.ok("next", "build", "--limit", "2")["jobs"]
+        self.assert_error(self.run_cli("release", "build", "a", b["ticket"]))
+        self.ok("release", "build", "a", a["ticket"])
+        claim = self.ok("status", "build")["tasks"]["b"]["claim"]
+        self.ok("recover", "build", "b", claim, "--confirmed-stopped")
+        self.assertEqual(self.ok("next", "build"), {"jobs": []})
+        self.assertIsNone(self.ok("metrics", "build")["elapsed_seconds"])
+        for name in ("a", "b", "integrate", "verify"):
+            job, = self.ok("next", "build", "--task", name)["jobs"]
+            self.ok("finish", "build", name, job["ticket"], "checked")
+        actual = self.ok("metrics", "build")
+        self.assertGreaterEqual(actual.pop("elapsed_seconds"), 0)
+        self.assertEqual(actual, {
+            "claims": 6, "retries": 2, "releases": 2, "finishes": 4, "first_pass": 0,
+            "first_block": 1, "owner_question": 1, "correction": 1, "review_pass": 2,
+            "review_block": 1, "lesson_used": 1, "unnecessary_worker": 1,
+        })
+        self.assertEqual(self.ok("guide", "build")["metrics"], self.ok("metrics", "build"))
+        nested = self.root / "nested"
+        nested.mkdir()
+        self.plan_build("build", build_plan({"a": task()}), root=nested)
+        self.ok("mark", "build", "review-pass", root=nested)
+        self.plan_build("second", build_plan({"a": task()}))
+        self.ok("mark", "second", "review-pass")
+        self.ok("mark", "second", "review-block")
+        root = self.ok("metrics")
+        self.assertEqual((root["first_pass"], root["first_block"], root["review_pass"]), (1, 1, 3))
+        nested_metrics = self.ok("metrics", root=nested)
+        self.assertEqual((nested_metrics["claims"], nested_metrics["review_pass"]), (0, 1))
 
 
 if __name__ == "__main__":

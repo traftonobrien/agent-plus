@@ -73,6 +73,9 @@ def compare(before: Path, after: Path) -> int:
         with Image.open(path, formats=["PNG"]) as image:
             if image.n_frames != 1 or image.width * image.height > 20000000:
                 raise ValueError
+            if image.mode == "RGBA":
+                image.load()
+                return image
             return image.convert("RGBA")
 
     try:
@@ -82,8 +85,17 @@ def compare(before: Path, after: Path) -> int:
     if a.size != b.size:
         print("UI_DIFFERENT dimensions")
         return 1
-    red, green, blue, alpha = ImageChops.difference(a, b).split()
-    mask = ImageChops.lighter(ImageChops.lighter(red, green), ImageChops.lighter(blue, alpha))
+    # Keep only the single-channel mask at full size, including RGB changes under zero alpha.
+    mask = Image.new("L", a.size)
+    tile = 512
+    for y in range(0, a.height, tile):
+        for x in range(0, a.width, tile):
+            box = (x, y, min(x + tile, a.width), min(y + tile, a.height))
+            red, green, blue, alpha = ImageChops.difference(a.crop(box), b.crop(box)).split()
+            changed_tile = ImageChops.lighter(
+                ImageChops.lighter(red, green), ImageChops.lighter(blue, alpha)
+            )
+            mask.paste(changed_tile, box)
     bounds = mask.getbbox()
     if bounds:
         changed = mask.width * mask.height - mask.histogram()[0]

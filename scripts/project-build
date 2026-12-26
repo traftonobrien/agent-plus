@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Turn one controller brief into an ordinary project-work plan. No commands from briefs run."""
+import argparse
+import json
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+QUEUE = Path(__file__).resolve().with_name("project-work")
+LIMIT = 1 << 20
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate brief key")
+    return obj
+
+
+def work(*args, plan=None):
+    result = subprocess.run([QUEUE, *args], check=False, stdout=subprocess.PIPE,
+                            input=None if plan is None else json.dumps(plan).encode())
+    if result.returncode:
+        raise SystemExit(result.returncode)
+    return json.loads(result.stdout)
+
+
+def compile_plan(brief):
+    required = {"action", "scope", "tasks", "integrate", "verify"}
+    if not isinstance(brief, dict) or set(brief) != required:
+        raise ValueError("supply action, scope, tasks, integrate and verify")
+    tasks = brief["tasks"]
+    if not isinstance(tasks, dict) or not tasks or len(tasks) > 498:
+        raise ValueError("supply 1 to 498 tasks")
+    if tasks.keys() & {"integrate", "verify"}:
+        raise ValueError("integrate and verify belong to the controller")
+    for name, task in tasks.items():
+        if not isinstance(task, dict) or not isinstance(task.get("needs", []), list):
+            raise TypeError(f"invalid task {name}")
+        if any(parent not in tasks for parent in task.get("needs", [])):
+            raise ValueError(f"unknown prerequisite for {name}")
+    plan = dict(tasks)
+    for stage, needs in (("integrate", list(tasks)), ("verify", ["integrate"])):
+        spec = brief[stage]
+        if not isinstance(spec, dict) or set(spec) - {"check", "writes", "inputs", "context"}:
+            raise ValueError(f"{stage} requires a check and optional file lists")
+        goal = ("Combine the work and resolve interfaces" if stage == "integrate"
+                else "Check the result. Record evidence, limits and any reusable lesson")
+        plan[stage] = dict(spec, goal=goal, needs=needs)
+    for task in plan.values():
+        parts = (brief["action"], brief["scope"], task.get("goal"))
+        if not all(isinstance(s, str) and s.strip() for s in parts):
+            raise ValueError("action, scope and goals must be nonempty text")
+        task["goal"] = "\n".join(parts)
+        if len(task["goal"]) > 2048:
+            raise ValueError("shorten the brief or task")
+    return plan
+
+
+def board(snapshot):
+    tasks = snapshot["tasks"]
+    if snapshot.get("retired"):
+        return {"recorded_stage": "retired", "ready": [], "inspect": [], "tasks": {}}
+    if not {"verify", "integrate"} <= tasks.keys():
+        raise ValueError("use project-work status for ordinary plans")
+    features = [job for key, job in tasks.items() if key not in ("integrate", "verify")]
+    stage = "building"
+    if features and all(job["state"] == "done" for job in features):
+        stage = "implemented"
+        if tasks["integrate"]["state"] == "done":
+            stage = "verified" if tasks["verify"]["state"] == "done" else "integrated"
+    return {"recorded_stage": stage, "ready": [k for k, t in tasks.items() if t["state"] == "ready"],
+            "inspect": [k for k, t in tasks.items() if t["state"] in ("blocked", "stale", "busy")],
+            "tasks": tasks}
+
+
+# Preferences only. The controller checks local policy, available models and effort.
+ROUTES = {
+    "build": ("gpt-6.2-sol", "medium"),
+    "research": ("gpt-6.2-sol", "medium"),
+    "batch": ("gpt-6-luna", "high"),
+    "debug": ("gpt-6.2-sol", "high"),
+    "architecture": ("gpt-6.3-astra", "high"),
+    "visual": ("gpt-6.1-terra", "medium"),
+    "challenge": ("gpt-6.2-sol", "high"),
+}
+
+
+# Hints for the controller, never a substitute for tracing actual callers.
+CHECKS = {
+    "ui": "Try the user action on narrow and wide screens, including empty, loading and retry states.",
+    "api": "Exercise the request and every consumer with a valid result, a missing field and an error.",
+    "data": "Verify saved values after a fresh read. Check duplicate submissions and failed writes.",
+    "logic": "Check the previous caller and a boundary case against the changed behavior.",
+    "analysis": "Recompute one example independently. Confirm sample, units, timing and baseline.",
+    "delivery": "Check the previous configuration and the new one in isolation. Confirm rollback steps.",
+    "tests": "Prove the new regression fails on the prior behavior and passes on the fix.",
+    "docs": "Check examples, links and handoff against the actual commands and changed behavior.",
+}
+
+
+def file_areas(filename):
+    path = Path(filename.lower())
+    parts = set(path.parts)
+    if path.suffix in {".md", ".mdx", ".rst"}:
+        return {"docs"}
+    areas = set()
+    if (parts & {"tests", "test", "__tests__", "e2e"} or path.name.startswith("test_")
+            or ".test." in path.name or ".spec." in path.name or path.stem.endswith("_test")):
+        areas.add("tests")
+    if path.suffix in {".tsx", ".jsx", ".css", ".html", ".vue", ".svelte"} or parts & {"ui", "client", "components", "pages"}:
+        areas.add("ui")
+    if parts & {"api", "server", "routes", "backend", "controllers"} or path.stem == "route":
+        areas.add("api")
+    if path.suffix in {".sql", ".prisma"} or parts & {"migrations", "database", "db"}:
+        areas.add("data")
+    if path.suffix in {".r", ".rmd", ".qmd", ".ipynb"} or parts & {"analysis", "notebooks"}:
+        areas.add("analysis")
+    if (parts & {".github", "deploy", "infra"} or path.name.startswith(("dockerfile", "requirements."))
+            or path.name in {"package.json", "package-lock.json", "pyproject.toml", "pnpm-lock.yaml"}):
+        areas.add("delivery")
+    if not areas and (path.suffix in {".py", ".ts", ".js", ".go", ".rs", ".sh"} or "scripts" in parts):
+        areas.add("logic")
+    return areas
+
+
+def route(name, kind):
+    if name in ("integrate", "verify") or kind == "controller":
+        return {"owner": "controller", "kind": "controller"}
+    model, effort = ROUTES[kind]
+    return {"owner": "worker", "kind": kind, "suggested_model": model, "effort": effort}
+
+
+def assignment(job):
+    name, ticket = job.pop("id"), job.pop("ticket")
+    routing = route(name, job.get("kind", "build"))
+    owner = routing.pop("owner")
+    return {"id": name, "ticket": ticket, "owner": owner, "brief": {**job, **routing}}
+
+
+def compact(summary):
+    tasks = summary.pop("tasks")
+    summary["running"] = [k for k, t in tasks.items() if t["state"] == "running"]
+    summary["counts"] = Counter(t["state"] for t in tasks.values())
+    return summary
+
+
+def guide(snapshot):
+    tasks = snapshot["tasks"]
+    summary = compact(board(snapshot))
+    available = set(snapshot["selected"])
+    areas, writers, team = set(), {}, []
+    for name, task in tasks.items():
+        outputs = set().union(*(file_areas(p) for p in task["writes"]))
+        for area in outputs:
+            writers.setdefault(area, []).append(name)
+        areas.update(outputs)
+        for filename in task["inputs"]:
+            areas.update(file_areas(filename))
+        if name in available:
+            job = route(name, task["kind"])
+            role = job["kind"]
+            if role == "build" and "tests" in outputs:
+                role = "qa"
+            team.append({"id": name, "role": role, **job})
+
+    # The queue returns tasks in dependency order. Propagate each issue through its dependents.
+    attention = {k: task["reason"] for k, task in tasks.items()
+                 if "reason" in task and task["state"] != "waiting"}
+    affected = {k: [] for k in attention}
+    causes = {}
+    for name, task in tasks.items():
+        causes[name] = set().union(*(causes[p] for p in task["needs"]))
+        for cause in causes[name]:
+            affected[cause].append(name)
+        if name in attention:
+            causes[name].add(name)
+
+    suggestions = []
+    if snapshot["metrics"]["unnecessary_worker"]:
+        suggestions.append("Can the controller absorb a handoff without losing an independent check?")
+    if "ui" in areas:
+        suggestions.append("Try the shortest path to the result. Can a step be removed without losing a choice?")
+    if {"api", "data"} <= areas:
+        suggestions.append("Check what the user sees if a save succeeds but the response arrives late.")
+    if len(writers.get("data", [])) > 1:
+        suggestions.append("Check for shared tables or migration order before parallel data changes.")
+    if not writers.get("tests") and areas - {"docs", "tests"}:
+        suggestions.append("Find existing coverage for the riskiest case or add one small regression.")
+    if snapshot["metrics"]["correction"]:
+        suggestions.append("Compare the result with the owner's correction and check whether it recurred.")
+    checks = ["Follow the action from input to observable result and confirm what must stay unchanged."]
+    checks.extend(text for area, text in CHECKS.items() if area in areas)
+    if len(tasks) > 3 or "logic" in areas:
+        checks.append("Check old callers, a fresh start and an interrupted run before independent review.")
+    if snapshot.get("retired"):
+        checks = ["This build is retired. Use a new name for authorized follow-up work."]
+    return {
+        **summary, "team": team, "areas": sorted(areas), "writers": writers,
+        "attention": attention, "affected": affected,
+        "waiting_on": {k: [parent for parent in task["needs"] if tasks[parent]["state"] != "done"]
+                       for k, task in tasks.items() if task["state"] == "waiting"},
+        "checks": checks, "improvements": suggestions, "lessons": snapshot["lessons"],
+        "metrics": snapshot["metrics"],
+    }
+
+
+def run(args):
+    if args.action == "guide":
+        return guide(work("guide", args.name, "--limit", str(args.limit)))
+    if args.action == "retire":
+        return work("retire", args.name)
+    if args.action == "metrics":
+        return work("metrics", *([args.name] if args.name is not None else []))
+    if args.action == "mark":
+        return work("mark", args.name, args.event)
+    if args.action == "next":
+        flags = ["--task", args.task] if args.task is not None else []
+        limit = 1 if args.limit is None else args.limit
+        wave = work("next", args.name, "--build", "--limit", str(limit), *flags)
+        return {"jobs": [assignment(job) for job in wave["jobs"]]}
+    if args.action == "resume" and args.name is None:
+        return work("overview")
+    if args.action == "plan":
+        raw = sys.stdin.buffer.read(LIMIT + 1)
+        if len(raw) > LIMIT:
+            raise ValueError("split briefs above 1 MiB")
+        brief = json.loads(raw.decode(), object_pairs_hook=unique)
+        result = work("plan", args.name, "--build", plan=compile_plan(brief))
+    else:
+        result = work("status", args.name, "--build")
+    summary = board(result)
+    if args.action == "resume":
+        return compact(summary)
+    if args.action == "recall":
+        if summary["recorded_stage"] != "verified":
+            raise ValueError("no current verified result")
+        result = summary["tasks"]["verify"]["result"]
+        if not result.startswith("Reuse: ") or not result[7:].strip():
+            raise ValueError("no curated lesson")
+        summary = {"source": args.name, "candidate": result[7:]}
+    return summary
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    commands = cli.add_subparsers(dest="action", required=True)
+    for action in ("plan", "status", "recall", "next"):
+        command = commands.add_parser(action)
+        command.add_argument("name")
+        if action == "next":
+            command.add_argument("--limit", type=int)
+            command.add_argument("--task", help="select one task after checking its current files")
+    preview = commands.add_parser("guide", help="inspect the next wave and project checks without claiming")
+    preview.add_argument("name")
+    preview.add_argument("--limit", type=int, default=1)
+    event = commands.add_parser("mark", help="count a controller observation locally")
+    event.add_argument("name")
+    event.add_argument("event", help="owner-question, correction, review-pass, review-block, lesson-used or unnecessary-worker")
+    commands.add_parser("metrics", help="show recorded counts for a build or this root").add_argument("name", nargs="?")
+    commands.add_parser("retire", help="permanently set aside an inactive build and keep its history").add_argument("name")
+    commands.add_parser("resume").add_argument("name", nargs="?")
+    print(json.dumps(run(cli.parse_args()), indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, TypeError, RecursionError) as error:
+        sys.exit(str(error))

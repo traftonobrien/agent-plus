@@ -110,6 +110,8 @@ tests/test_release_candidate_verifier.py
 tests/test_editorial_pass.py
 tests/test_workflow_defaults.py
 scripts/project-work
+scripts/project-build
+tests/test_project_build.py
 tests/test_project_work.py
 docs/project-work.md
 docs/first-run.md
@@ -134,6 +136,7 @@ printf '%s\n' "$required_files" | while IFS= read -r file; do
   [ -f "$file" ] || { printf 'Missing required file: %s\n' "$file" >&2; exit 1; }
 done
 
+test -x scripts/project-build || { echo 'Missing executable project-build' >&2; exit 1; }
 test -x scripts/project-work || { echo 'Missing executable project-work' >&2; exit 1; }
 
 for script in scripts/*.sh bootstrap/base/scripts/*.sh; do

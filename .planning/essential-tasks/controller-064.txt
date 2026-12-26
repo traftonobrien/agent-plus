@@ -1,0 +1,12 @@
+.agent-plus/release-candidate.json
+.planning/essential-tasks/controller-064.txt
+AI_WORKFLOW.md
+README.md
+VERSION
+bootstrap/base/AI_WORKFLOW.md
+docs/project-work.md
+scripts/project-build
+scripts/project-work
+scripts/validate-public-package.sh
+tests/test_project_build.py
+tests/test_project_work.py

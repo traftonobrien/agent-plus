@@ -47,13 +47,12 @@ Keep the selected controller. Check current availability and supported effort. C
 4. **Resolve.** Workers return the artifact or source references, check result and unresolved exceptions. Keep completed work. Send only the unresolved decision to a stronger model when justified and permitted. Stop dependent work at an unsafe boundary. For consequential assumptions, give an independent challenger one falsifiable question and request a counterexample or test.
 5. **Integrate.** Check combined behavior against the original goal. Report the result, limits and any decision still owned by the user. A challenger cannot certify the work or replace fresh review.
 
-For concurrent edits or resumable batches, use `project-work` when installed. The controller runs
-`list` and `status NAME` from the project root. Submit `plan NAME` as a JSON object on stdin keyed by task ID.
-Give each task a goal, check and optional arrays of needs (task IDs), context (approved short text files),
-inputs (other file references) and writes (exclusive output files). Claim ready tasks with `next NAME --limit N`.
-Keep tickets private. Dispatch only the brief. After checking the artifact, record `finish NAME ID TICKET RESULT`.
-Release stopped work with `release NAME ID TICKET`. Inspect conflicts and stale work before continuing.
-Include the controller's shared edits. This coordinates participating chats only. Preserve all project gates.
+Keep small fixes direct. For concurrent or resumable work the controller handles setup. Follow local rules and the current handoff. In the same root use `project-build resume` for open builds or `project-work list` for ordinary plans. Trace the user action to its callers, data, tests and guides. Challenge the weakest assumption and choose the simplest useful outcome before splitting work.
+
+- Feed `project-build plan NAME` a JSON object with action, scope, tasks keyed by ID, integrate and verify. Each task needs goal and check. Add needs, approved short context, inputs, exclusive writes and kind as appropriate. Both final stages need a check.
+- Before dispatch or resuming, use `project-build guide NAME --limit N` when available. Check its suggested team, affected areas, prior lessons and gaps against real dependencies. Keep shared changes serial. Claim only available capacity with `project-build next NAME --limit N`. Inspect changed or interrupted work before explicit `--task ID`. Keep tickets private. Send workers only the needed brief, budget and stop condition. Check running jobs again after inputs change. Inspect affected tasks before integration. Keep independent work moving. Respect model pins and local gates. Fall back to `project-work` for ordinary plans or older tools.
+- Inspect artifacts before `project-work finish NAME ID TICKET RESULT`. Release stopped jobs with `project-work release NAME ID TICKET`. Before formal review, exercise the full action, failure and retry, older callers and interrupted work where relevant. Batch routine corrections within authority. Make one focused improvement pass and retest. Preserve all formal stops.
+- Run the local documentation checks, update affected guides and record evidence and gaps in the existing handoff. Save a transferable lesson with `Reuse: ` and an evidence reference in the final result. Check it on the next similar build. Never infer preferences or approval. When supported, record actual events once with `project-build mark NAME EVENT` (owner-question, correction, review-pass, review-block, lesson-used, unnecessary-worker). Use local metrics to improve the next plan. When the handoff explicitly closes a superseded build, confirm no workers remain and use `project-build retire NAME` if available. Never retire a paused job.
 
 ## Bounded session modes
 

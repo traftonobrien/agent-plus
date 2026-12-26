@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 import stat
 import sys
+import time
 import unicodedata
 from graphlib import TopologicalSorter
 from pathlib import Path
@@ -16,6 +17,10 @@ from pathlib import Path
 ROOT = Path.cwd()
 STORE = Path.home() / ".local/state/agent-plus"
 TEXT_LIMIT = 16384
+TASK_KINDS = {"build", "batch", "research", "debug", "architecture", "visual", "challenge", "controller"}
+MARKS = ("owner-question", "correction", "review-pass", "review-block", "lesson-used", "unnecessary-worker")
+COUNTS = ("claims", "retries", "releases", "finishes", "first_pass", "first_block",
+          *(event.replace("-", "_") for event in MARKS))
 
 
 def require(condition, message):
@@ -96,17 +101,54 @@ def normalize(plan):
     require(len(plan) <= 500, "split plans exceeding 500 tasks")
     for name, task in plan.items():
         identifier(name)
-        require(isinstance(task, dict) and task.keys() <= {"goal", "check", "needs", "context", "inputs", "writes"},
+        require(isinstance(task, dict) and task.keys() <=
+                {"goal", "check", "needs", "context", "inputs", "writes", "kind"},
                 "invalid task fields")
         for field in ("goal", "check"):
             text(task.get(field))
+        if "kind" in task:
+            require(isinstance(task["kind"], str) and task["kind"] in TASK_KINDS, "invalid task kind")
         for field in ("needs", "context", "inputs", "writes"):
             values = task.setdefault(field, [])
             require(isinstance(values, list) and all(isinstance(v, str) for v in values)
                     and len(values) == len(set(values)), "invalid or repeated " + field)
+        require(task.get("kind") != "challenge" or not task["writes"], "challenge tasks cannot declare writes")
         require(set(task["needs"]) <= plan.keys(), "unknown dependency")
         require(sum(len(task[k]) for k in ("context", "inputs", "writes")) <= 100,
                 "split tasks exceeding 100 files")
+
+
+def has_build_stages(plan):
+    stages = {"integrate", "verify"}
+    features = plan.keys() - stages
+    return (bool(features) and stages <= plan.keys()
+            and set(plan["integrate"]["needs"]) == features
+            and plan["verify"]["needs"] == ["integrate"]
+            and all(stages.isdisjoint(plan[name]["needs"]) for name in features))
+
+
+def is_build_plan(plan):
+    if not has_build_stages(plan):
+        return False
+    stage = plan["integrate"]
+    if "_build" in stage:
+        return stage["_build"]
+
+    # Pre-tag controller briefs share one action and scope, followed by fixed
+    # final goals. Ordinary plans may legitimately use the same stage names.
+    names = list(plan)
+    if (names[-2:] != ["integrate", "verify"] or stage["needs"] != names[:-2]
+            or any("kind" in task for task in plan.values())):
+        return False
+    combined = "Combine the work and resolve interfaces"
+    verified = "Check the result. Record evidence, limits and any reusable lesson"
+    prefix = stage["goal"].removesuffix(combined)
+    if (not prefix.endswith("\n") or prefix == stage["goal"]
+            or sum(bool(line.strip()) for line in prefix.split("\n")) < 2):
+        return False
+    return (plan["verify"]["goal"] == prefix + verified
+            and all(plan[k]["goal"].startswith(prefix) and plan[k]["goal"][len(prefix):].strip()
+                    for k in names[:-2]))
 
 
 def validate_new_plan(plan):
@@ -146,16 +188,24 @@ def conflicts(a, b):
                for x in first["write"] for y in second["read"] + second["write"])
 
 
-def current(files, cache):
+def changed_file(files, cache):
     for path, expected in files.items():
         if path not in cache:
             try:
-                cache[path] = fingerprint(path)
-            except FileNotFoundError:
-                return False
-        if cache[path] != expected:
-            return False
-    return True
+                cache[path] = (fingerprint(path), None)
+            except (OSError, ValueError) as exc:
+                cache[path] = (None, exc)
+        actual, error = cache[path]
+        if error or actual != expected:
+            return path, error
+    return None, None
+
+
+def current(files, cache):
+    path, error = changed_file(files, cache)
+    if error and not isinstance(error, FileNotFoundError):
+        raise error
+    return path is None
 
 
 class InvalidBrief(ValueError):
@@ -177,20 +227,32 @@ def read_inputs(task):
     return context, hashes
 
 
-def wave(plan, records, active, limit, selected):
+def wave(plan, records, active, limit, selected, *, preview=False, cache=None):
     """Evaluate parents first. A dependency's entire input tree stays reserved while in use."""
-    tasks, jobs, cache, sources = {}, [], {}, {}
+    # The plan determines the protections, regardless of which client claimed it.
+    build = is_build_plan(plan)
+    tasks, jobs, sources = {}, [], {}
+    if cache is None:
+        cache = {}
     for name in schedule(plan):
-        if limit and len(jobs) == limit:
+        if limit and len(jobs) == limit and not preview:
             break
         task = plan[name]
         old = records.get(name, {})
         if "ticket" in old:
             tasks[name] = {"state": "running", "claim": old["claim"]}
+            if preview:
+                try:
+                    check_claim(records, old, cache)
+                except (OSError, ValueError):
+                    tasks[name]["reason"] = "An input or dependency changed or is unreadable. Inspect the running job."
             continue
         parents = task["needs"]
-        if any(tasks[p]["state"] != "done" for p in parents):
+        waiting = next((p for p in parents if tasks[p]["state"] != "done"), None)
+        if waiting:
             tasks[name] = {"state": "waiting"}
+            if preview:
+                tasks[name]["reason"] = f"Waiting for {waiting} ({tasks[waiting]['state']})."
             continue
         inputs = set(task["context"] + task["inputs"]).union(*(sources[p] for p in parents))
         sources[name] = inputs.union(task["writes"])
@@ -199,40 +261,73 @@ def wave(plan, records, active, limit, selected):
         # A completed output can be read concurrently but never reused mid-write.
         read_only = reservations(sources[name], [])
         writing = next((owner for owner, held in active if conflicts(read_only, held)), None)
+        path = checking = None
         try:
-            if not writing and old and versions == old["parents"] and current(old["files"], cache):
-                tasks[name] = {"state": "done", "result": old["result"]}
-                continue
+            if not writing and old and versions == old["parents"]:
+                if preview:
+                    path, error = changed_file(old["files"], cache)
+                    if error and not isinstance(error, FileNotFoundError):
+                        raise error
+                    unchanged = path is None
+                else:
+                    unchanged = current(old["files"], cache)
+                if unchanged:
+                    tasks[name] = {"state": "done", "result": old["result"]}
+                    continue
             blocker = writing or next((owner for owner, held in active if conflicts(locks, held)), None)
             if blocker:
                 tasks[name] = {"state": "busy", "blocked_by": blocker}
+                if preview:
+                    tasks[name]["reason"] = "A running task holds an overlapping file reservation."
                 continue
             # A path that changed type blocks this branch only. Never touch it on claim.
-            for path in task["writes"]:
-                checked_path(path)
-            for path in task["inputs"] + task["context"]:
-                require(checked_path(path).is_file(), f"missing input: {path}")
+            for checking in task["writes"]:
+                checked_path(checking)
+            for checking in task["inputs"] + task["context"]:
+                require(checked_path(checking).is_file(), f"missing input: {checking}")
             tasks[name] = {"state": "stale" if old else "ready"}
-            if not limit or (selected and selected != name):
+            if preview and old:
+                previous = old["parents"]
+                if previous is None:
+                    reason = "Interrupted claim. Inspect partial work before restarting."
+                elif path:
+                    reason = f"File changed: {path}"
+                else:
+                    parent = next(p for p in parents if versions[p] != previous.get(p))
+                    reason = f"Dependency changed: {parent}"
+                tasks[name]["reason"] = reason
+            if len(jobs) >= limit or (selected and selected != name) or (build and old and not selected):
                 continue
             context, hashes = read_inputs(task)
         except (OSError, ValueError) as exc:
             # A new malformed text batch rolls back as a unit. A broken saved result
             # cannot prevent the controller from claiming an unrelated branch.
             if isinstance(exc, InvalidBrief) and not old:
-                raise
+                raise InvalidBrief(f"{name}: {exc}") from exc
             tasks[name] = {"state": "blocked", "reason": str(exc)}
+            if preview:
+                tasks[name]["reason"] = f"Declared file is missing or unsafe: {checking or path}"
             if selected == name:
                 raise
+            continue
+        # Selection, reservations and input validation are identical through this point.
+        active.append((name, locks))
+        if preview:
+            jobs.append({"id": name})
             continue
         ticket = secrets.token_hex(16)
         records[name] = {"ticket": ticket, "claim": secrets.token_hex(8), "locks": locks,
                          "files": hashes, "parents": versions}
-        active.append((name, locks))
         tasks[name] = {"state": "running"}
-        jobs.append({"id": name, "ticket": ticket, "goal": task["goal"], "check": task["check"],
-                     "writes": task["writes"], "inputs": task["inputs"], "context": context,
-                     "results": {p: records[p]["result"] for p in parents}})
+        job = {"id": name, "ticket": ticket, "goal": task["goal"], "check": task["check"],
+               "writes": task["writes"], "inputs": task["inputs"], "context": context,
+               "results": {} if task.get("kind") == "challenge" else
+               {p: records[p]["result"] for p in parents}}
+        if "kind" in task:
+            job["kind"] = task["kind"]
+        jobs.append(job)
+    if preview:
+        return {"tasks": tasks, "selected": [job["id"] for job in jobs]}
     if limit and not jobs and not selected:
         for name, state in tasks.items():
             if state["state"] == "blocked":
@@ -240,9 +335,8 @@ def wave(plan, records, active, limit, selected):
     return {"jobs": jobs} if limit else {"tasks": tasks}
 
 
-def finish(plan, records, name, result):
-    claim = records[name]
-    cache = {}
+def check_claim(records, claim, cache):
+    """Use the same input and dependency checks during a build and at finish."""
     require(current(claim["files"], cache), "context changed; release and replan")
     pending = dict(claim["parents"])
     seen = set()
@@ -255,37 +349,180 @@ def finish(plan, records, name, result):
         require(prior.get("version") == version and current(prior["files"], cache),
                 "dependency changed; release and replan")
         pending.update(prior["parents"])
+
+
+def finish(plan, records, name, result):
+    claim = records[name]
+    check_claim(records, claim, {})
     outputs = {p: fingerprint(p) for p in plan[name]["writes"]}
     records[name] = {"version": secrets.token_hex(16), "parents": claim["parents"],
                      "files": {**claim["files"], **outputs}, "result": text(result)}
+
+
+def overview(db, root):
+    open_plans = []
+    recorded_complete = 0
+    rows = db.execute("SELECT name,spec,records FROM plans WHERE root=? ORDER BY name", (root,))
+    for name, spec, raw in rows:
+        plan = json.loads(spec)
+        if not is_build_plan(plan):
+            continue
+        records = json.loads(raw)
+        remaining = len(plan) - sum("version" in entry for entry in records.values())
+        if remaining:
+            running = sorted(task for task, entry in records.items() if "ticket" in entry)
+            open_plans.append({"name": name, "running": running, "remaining": remaining})
+        else:
+            recorded_complete += 1
+    return {"open": open_plans, "recorded_complete": recorded_complete}
+
+
+def metric_rows(db, root, name=None):
+    db.execute("""CREATE TABLE IF NOT EXISTS build_metrics (
+        root TEXT, name TEXT, values_json TEXT, PRIMARY KEY(root,name))""")
+    if name is None:
+        rows = db.execute("SELECT values_json FROM build_metrics WHERE root=?", (root,))
+    else:
+        rows = db.execute("SELECT values_json FROM build_metrics WHERE root=? AND name=?", (root, name))
+    return (json.loads(row[0]) for row in rows)
+
+
+def metrics(rows):
+    report = dict.fromkeys(COUNTS, 0)
+    report["elapsed_seconds"] = None
+    for row in rows:
+        for count in COUNTS:
+            report[count] += row.get(count, 0)
+        elapsed = row.get("elapsed_seconds")
+        if elapsed is not None:
+            report["elapsed_seconds"] = (report["elapsed_seconds"] or 0) + elapsed
+    return report
+
+
+def record_metrics(db, scope, updates, *, verified=False):
+    row = next(metric_rows(db, *scope), {})
+    for outcome in ("pass", "block"):
+        if f"review_{outcome}" in updates and not (row.get("review_pass") or row.get("review_block")):
+            row[f"first_{outcome}"] = 1
+    for count, delta in updates.items():
+        row[count] = row.get(count, 0) + delta
+    if "claims" in updates and "first_claim" not in row:
+        row["first_claim"] = time.time()
+    if verified and "first_claim" in row and "elapsed_seconds" not in row:
+        row["elapsed_seconds"] = max(0, time.time() - row["first_claim"])
+    db.execute("INSERT OR REPLACE INTO build_metrics VALUES (?,?,?)", (*scope, json.dumps(row)))
+    return metrics([row])
+
+
+def declared_files(plan):
+    return {key(path) for task in plan.values()
+            for field in ("inputs", "context", "writes") for path in task[field]}
+
+
+def guide(db, scope, plan, records, active, limit):
+    cache = {}
+    snapshot = wave(plan, records, active.copy(), limit, None, preview=True, cache=cache)
+    tasks = {}
+    for name, state in snapshot["tasks"].items():
+        task = plan[name]
+        kind = "controller" if name in ("integrate", "verify") else task.get("kind", "build")
+        tasks[name] = {"state": state["state"], "writes": task["writes"], "needs": task["needs"],
+                       "inputs": task["inputs"] + task["context"], "kind": kind}
+        if "reason" in state:
+            tasks[name]["reason"] = state["reason"]
+
+    lessons = []
+    files = declared_files(plan)
+    if files:
+        # The index keeps the bounded search in this root. Only matching curated results need hashes.
+        db.execute("CREATE INDEX IF NOT EXISTS plan_activity ON plans(root,active)")
+        rows = db.execute("""SELECT name,spec,records FROM plans
+            WHERE root=? AND name!=? AND active=0 ORDER BY rowid DESC LIMIT 24""", scope)
+        for name, spec, raw in rows:
+            prior = json.loads(spec)
+            if not is_build_plan(prior):
+                continue
+            recorded = json.loads(raw)
+            result = recorded.get("verify", {}).get("result", "")
+            if not result.startswith("Reuse: ") or not result[7:].strip() or files.isdisjoint(declared_files(prior)):
+                continue
+            if wave(prior, recorded, active, 0, None, cache=cache)["tasks"]["verify"]["state"] == "done":
+                lessons.append({"source": name, "candidate": result[7:].strip()})
+                if len(lessons) == 3:
+                    break
+    return {"tasks": tasks, "selected": snapshot["selected"], "lessons": lessons,
+            "metrics": metrics(metric_rows(db, *scope))}
 
 
 def run(db, args, incoming):
     db.execute("BEGIN IMMEDIATE")
     db.execute("""CREATE TABLE IF NOT EXISTS plans (
         root TEXT, name TEXT, spec TEXT, records TEXT, active INTEGER, PRIMARY KEY(root,name))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS retired_builds (
+        root TEXT, name TEXT, spec TEXT, records TEXT, PRIMARY KEY(root,name))""")
     root = str(ROOT)
     if args.action == "list":
         rows = db.execute("SELECT name FROM plans WHERE root=? ORDER BY name", (root,))
         return {"plans": [row[0] for row in rows]}
+    if args.action == "overview":
+        return overview(db, root)
+    if args.action == "metrics" and args.name is None:
+        return metrics(metric_rows(db, root))
     identifier(args.name)
     scope = (root, args.name)
+    if db.execute("SELECT 1 FROM retired_builds WHERE root=? AND name=?", scope).fetchone():
+        if args.action == "metrics":
+            return metrics(metric_rows(db, *scope))
+        require(args.action in {"status", "guide", "retire"}, "retired build; use a new plan name")
+        return {"retired": True, "tasks": {}, "selected": [], "lessons": [],
+                "metrics": metrics(metric_rows(db, *scope))}
     row = db.execute("SELECT spec,records FROM plans WHERE root=? AND name=?", scope).fetchone()
     if row:
         plan, records = map(json.loads, row)
-        require(incoming is None or incoming == plan, "plan changed; use a new name")
+        if incoming is not None:
+            if "_build" in plan.get("integrate", {}):
+                require("integrate" in incoming, "plan changed; use a new name")
+                incoming["integrate"]["_build"] = args.build
+            require(incoming == plan, "plan changed; use a new name")
     else:
         require(incoming is not None, "unknown plan in this directory")
         validate_new_plan(incoming)
+        # Persist both true and false for new lookalikes. Only this CLI may
+        # add the private marker, after external fields have been validated.
+        if has_build_stages(incoming):
+            incoming["integrate"]["_build"] = args.build
         plan, records = incoming, {}
-    if args.action in {"plan", "status", "next"}:
+    build = is_build_plan(plan)
+    if args.build or args.action in {"guide", "mark", "metrics", "retire"}:
+        require(build,
+                "use a build plan with features, integration after all features, and verification after integration")
+    if args.action == "metrics":
+        return metrics(metric_rows(db, *scope))
+    if args.action == "retire":
+        require(not any("ticket" in entry for entry in records.values()), "stop and release running jobs first")
+        # Preserve the exact record in the same transaction. Older clients only see active plans.
+        db.execute("""INSERT INTO retired_builds SELECT root,name,spec,records FROM plans
+                      WHERE root=? AND name=?""", scope)
+        db.execute("DELETE FROM plans WHERE root=? AND name=?", scope)
+        db.execute("""CREATE TRIGGER IF NOT EXISTS keep_retired_names BEFORE INSERT ON plans
+                      WHEN EXISTS (SELECT 1 FROM retired_builds WHERE root=NEW.root AND name=NEW.name)
+                      BEGIN SELECT RAISE(ABORT, 'retired build; use a new plan name'); END""")
+        return {"retired": True}
+    if args.action == "mark":
+        return record_metrics(db, scope, {args.event.replace("-", "_"): 1})
+    if args.action in {"plan", "status", "next", "guide"}:
         running = db.execute("SELECT name,records FROM plans WHERE active=1")
         active = [(f"{label}/{task} ({entry['claim']})", entry["locks"])
                   for label, raw in running
                   for task, entry in json.loads(raw).items() if "ticket" in entry]
+        if args.action == "guide":
+            return guide(db, scope, plan, records, active, args.limit)
         if args.task is not None:
             require(args.task in plan, "unknown task")
+        retry = args.task in records
         result = wave(plan, records, active, args.limit, args.task)
+        if build and result.get("jobs"):
+            record_metrics(db, scope, {"claims": len(result["jobs"]), "retries": int(retry)})
     else:
         claim = records.get(args.task, {})
         require("ticket" in claim, "task is not running")
@@ -295,9 +532,17 @@ def run(db, args, incoming):
             require(claim["ticket"] == args.ticket, "wrong ticket")
         if args.action == "finish":
             finish(plan, records, args.task, args.result)
+            if build:
+                record_metrics(db, scope, {"finishes": 1}, verified=args.task == "verify")
             result = {"state": "done"}
         else:
-            del records[args.task]
+            if build:
+                # Even an older claim can have partial outputs. No dependency map
+                # can match None, so this stays stale until explicitly selected.
+                records[args.task] = {"parents": None}
+                record_metrics(db, scope, {"releases": 1})
+            else:
+                del records[args.task]
             result = {"released": args.task}
     if args.action in {"plan", "status"}:
         for name, details in result["tasks"].items():
@@ -311,15 +556,23 @@ def run(db, args, incoming):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.set_defaults(limit=0, task=None)
+    parser.set_defaults(limit=0, task=None, build=False)
     actions = parser.add_subparsers(dest="action", required=True)
-    for action in ("list", "plan", "status", "next", "finish", "release", "recover"):
+    for action in ("list", "overview", "plan", "status", "next", "finish", "release", "recover",
+                   "guide", "mark", "metrics", "retire"):
         cmd = actions.add_parser(action, allow_abbrev=False)
-        if action != "list":
+        if action == "metrics":
+            cmd.add_argument("name", nargs="?")
+        elif action not in {"list", "overview"}:
             cmd.add_argument("name")
-        if action == "next":
+        if action == "mark":
+            cmd.add_argument("event", choices=MARKS)
+        if action in {"next", "guide"}:
             cmd.add_argument("--limit", type=int, default=1)
+        if action == "next":
             cmd.add_argument("--task", help="claim only this task if ready")
+        if action in {"plan", "status", "next"}:
+            cmd.add_argument("--build", action="store_true", help="require a controller build plan")
         if action in ("finish", "release", "recover"):
             cmd.add_argument("task")
             cmd.add_argument("claim" if action == "recover" else "ticket")
@@ -334,7 +587,7 @@ def main():
         require(len(source) <= 1_048_576, "split plans larger than 1 MiB")
         incoming = json.loads(source.decode("utf-8"), object_pairs_hook=unique)
         normalize(incoming)
-    if args.action == "next":
+    if args.action in {"next", "guide"}:
         require(1 <= args.limit <= 100, "limit must be 1 to 100")
     os.umask(0o077)
     STORE.mkdir(parents=True, exist_ok=True, mode=0o700)

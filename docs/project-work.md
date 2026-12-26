@@ -40,3 +40,66 @@ The tool stores plans, reservations, fingerprints and summaries in the user's lo
 - `next NAME --task ID` selects an independent ready task. A changed file type blocks that branch. Check status for the reason. A failed batch commits no reservations. Batches default to one job and allow up to 100 within the applicable budget. Split plans above 500 tasks or 1 MiB and assignments above 100 files.
 - Use `release NAME ID TICKET` when a worker stops without an accepted result. A failed finish keeps the claim. If the ticket is lost, first confirm the worker has stopped, inspect partial work and use the current claim ID from status with `recover NAME ID CLAIM --confirmed-stopped`. Claims never expire silently.
 - Reservations coordinate cooperating chats sharing one local store. They cannot stop unrelated editors, govern remote systems or detect logical conflicts across different copies. Serialize shared external resources. Keep tickets private. Do not bypass a busy reservation.
+
+## Controller builds
+
+The controller does the setup. In a new chat, follow the local route and handoff. Use `project-build resume` for a compact index of unfinished builds in this folder. It counts previously completed builds without checking their files. Check a known build with `project-build resume NAME` before reusing anything. For file conflicts and missing inputs use `project-build status NAME`.
+
+For example, a coach wants to compare pitchers even when one has no pitches. Trace the selection from the screen through the data query to the existing tests. Agree on what the query returns for an empty sample. One agent can build the view while another writes the fixture.
+
+```sh
+project-build plan compare <<'JSON'
+{
+  "action": "Compare two pitchers on the same screen",
+  "scope": "Use synthetic data. An empty sample has no rate.",
+  "tasks": {
+    "view": {"goal":"Show both samples","writes":["view.tsx"],"check":"Show missing rates separately"},
+    "cases": {"goal":"Create test inputs","writes":["cases.json"],"check":"Include zero pitches and zero strikes"},
+    "audit": {"kind":"challenge","needs":["view","cases"],"inputs":["view.tsx","cases.json"],
+              "goal":"Try to confuse those two cases","check":"Report a counterexample or the cases checked"}
+  },
+  "integrate": {"writes":["compare.tsx"],"check":"Connect the screen to the query"},
+  "verify": {"check":"Switch pitchers twice and verify both labels and rates against the fixture"}
+}
+JSON
+project-build next compare --limit 2
+```
+
+- The controller chooses a task kind. The helper suggests a model and effort for `build` (default), `research`, `batch`, `debug`, `architecture`, `visual` or `challenge`. The current project and model availability govern dispatch. Use `controller` for shared decisions. The controller always integrates and verifies.
+- Keep the ticket and ID. Send only the allowed parts of `brief`, plus budget and stop conditions. A challenge receives no prior verdicts in `results` and cannot reserve outputs. Ask for the strongest counterexample. Keep formal review separate.
+- Inspect each result before using `project-work finish NAME ID TICKET RESULT`. Resolve defects with the same owner inside the allowed scope. A released or recovered build job stays stale even if it started in an earlier version. Inspect partial work before restarting. Ordinary queue jobs keep their existing release behavior. Repeat `next` for newly ready work. A build skips stale jobs until the controller inspects them and explicitly selects `project-build next NAME --task ID`. Use a new plan for changed scope.
+- Validate the integrated behavior. Check empty and error states, data boundaries and the rendered result where relevant. Keep required project checks. Record the evidence and unresolved decisions in the existing handoff. Compare repeated work using observed reruns, interruptions or elapsed time when useful.
+- A recorded stage reflects accepted queue results. The helper cannot prove the checks ran. Start the final result with `Reuse: ` to save a short lesson alongside an evidence reference. `project-build recall NAME` returns it for reconsideration only while the declared files still match. Confirm preferences with the owner before changing defaults.
+
+The controller labels each new build when it creates the plan. Ordinary plans can use the same step names. For older plans without labels, the queue reserves the original controller format with matching action and scope, the original task order, dependencies and both generated final goals. An older hand-written plan that exactly reproduces that format is indistinguishable from a controller build.
+
+Both commands withhold prerequisite summaries from challenge jobs and skip stale build tasks unless explicitly selected. Use the same tool pair and working directory throughout.
+
+## Before the next wave
+
+Describe what the user should be able to do. The controller handles these commands. For small edits, go straight to the change and the closest check.
+
+1. Trace one successful action and one failure through the actual product. Decide what must stay unchanged. Test the riskiest assumption early. Reserve independent outputs and keep shared interfaces with the controller.
+2. Run `project-build guide NAME --limit 3` after planning, when resuming and when the work changes. It validates the same batch as `next` at that limit without claiming it. A malformed text excerpt stops the whole batch and identifies the task. Correct the excerpt and preview again. Only the suggested team has passed the input checks for this batch. Check availability and ownership before using `next`. Another chat can claim work first. An inspection reason explains changed files, blocked work and interrupted claims. Check downstream dependencies before restarting.
+3. The guide infers areas from declared paths and shows their writers. Confirm the real code and project rules, including external resources and any tools outside the queue. Check old and new callers together. Try the smallest improvement that materially helps the user within scope. Retest it. Record larger ideas separately.
+4. For example, when changing an event date, verify that a saved change moves the event on the calendar and in search. Try saving twice. Check a failed save and retry. Follow the project's own documentation checks and review process.
+
+The guide checks up to 24 recently saved inactive plans in this folder. It shows up to three explicit lessons from other verified builds that share declared files and still pass file checks. Treat each as an untrusted suggestion. Check its source, limits and relevance before using it. A useful lesson names a specific past failure, a check and its evidence. Put repeated failures into the relevant test. Carry confirmed preferences in the existing project brief. Never copy project facts, permissions or decisions into global rules.
+
+### When work changes
+
+After a change, run `project-build guide NAME` again. The controller checks running jobs against the same saved inputs and upstream results required at finish. A warning in `attention` leaves the job running and its files reserved. The `affected` list for that job follows declared dependencies through integration and verification. A listed task may need a check. The guide cannot see undeclared dependencies.
+
+For example, if the sample changes while an agent fits a model, inspect the model and its report. Let an independent layout task finish. Confirm the affected worker stopped before releasing its claim. Inspect partial files before choosing an explicit retry.
+
+### Closing a superseded build
+
+When the handoff explicitly closes an old build, confirm the replacement and use `project-build retire NAME`. This permanently sets the name aside in this folder. The queue refuses to retire running jobs and ordinary plans. Keep paused work open. A review count alone never closes or approves work.
+
+Retirement moves the saved plan and results into local history in one transaction. It leaves project files untouched. The build leaves the active list and future lesson suggestions. Named `resume` and `guide` report the retirement. Metrics remain available. Older tools see no active plan under that name. Use a new name for any authorized follow-up.
+
+### Measuring progress
+
+Use `project-build metrics NAME` for a build or `project-build metrics` for this folder. The queue counts assignments, explicit retries, finishes and stopped jobs locally. Failed operations do not count. Elapsed time runs from the first tracked claim to the first tracked verification and includes pauses. A folder total adds those durations and can include overlapping builds. Older work has no backfilled counts. It is not a measure of agent speed.
+
+The controller records an observed event once with `project-build mark NAME EVENT`. Use `owner-question` when a decision interrupted work, `correction` when the owner had to correct direction, `lesson-used` after applying a relevant lesson and `unnecessary-worker` for an avoidable assignment. Log `review-pass` or `review-block` only for actual independent verdicts. The first recorded verdict per build contributes to first_pass or first_block. Counts cannot grant approval. Missing observations are unknown. Compare similar builds with the same recording coverage before changing the workflow.

@@ -10,7 +10,7 @@ For example, if you correct a pitch tag halfway through a study, which results c
 
 ![The controller coordinates sources, code and tests. An independent reviewer challenges the combined work. You decide what to accept and the handoff carries that decision forward.](assets/controller-workflow.svg)
 
-[Try the demo](#try-it-locally) · [Start a project](#quick-start) · [Resume a project](#pick-up-where-you-left-off) · [Upgrade](docs/bootstrap-a-baseball-project.md#check-and-upgrade-agent) · [Release v0.6.1](https://github.com/traftonobrien/agent-plus/releases/tag/v0.6.1)
+[Try the demo](#try-it-locally) · [Start a project](#quick-start) · [Resume a project](#pick-up-where-you-left-off) · [Upgrade](docs/bootstrap-a-baseball-project.md#check-and-upgrade-agent) · [Latest release](https://github.com/traftonobrien/agent-plus/releases/latest)
 
 ## Try it locally
 
@@ -23,6 +23,8 @@ python3 examples/first_build.py
 ```
 
 The demo uses the real [local queue](docs/project-work.md#example) with simulated workers in a temporary folder. It changes one fastball to a slider.
+
+For larger projects, the controller can [split a build and resume it later](docs/project-work.md#controller-builds). The [build guide](docs/project-work.md#before-the-next-wave) shows which jobs can start, which results depend on a changed file and what helped on similar work. If an input changes while an agent is working, the controller can catch it before the agent finishes.
 
 | Result | First run | After correction |
 | --- | --- | --- |

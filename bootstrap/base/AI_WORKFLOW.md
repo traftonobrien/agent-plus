@@ -66,6 +66,12 @@ Keep the selected controller. Check current availability and supported effort. C
 4. **Resolve.** Workers return the artifact or source references, check result and unresolved exceptions. Keep completed work. Send only the unresolved decision to a stronger model when justified and permitted. Stop dependent work at an unsafe boundary. For consequential assumptions, give an independent challenger one falsifiable question and request a counterexample or test.
 5. **Integrate.** Check combined behavior against the original goal. Report the result, limits and any decision still owned by the user. A challenger cannot certify the work or replace fresh review.
 
+**Budget local work across chats.** A worker limit counts agents. A single build or browser suite can start many processes. Check for jobs already running on the machine. Start one heavy job, let independent readers work alongside it and increase concurrency only while CPU and memory have room. If memory pressure rises, queue new heavy jobs. Leave other chats’ processes alone.
+
+For repeated research, have one reader locate the relevant files and sections. Give each worker the references for its part. Keep required startup and independent source checks.
+
+Assign one owner to each shared build or test run. Share a short result and a local log reference. Use a focused excerpt for failures. Reuse evidence only when the revision, working changes, inputs, environment and check match. Run required fresh checks and independent reviews separately.
+
 Keep small fixes direct. For concurrent or resumable work the controller handles setup. Follow local rules and the current handoff. In the same root use `project-build resume` for open builds or `project-work list` for ordinary plans. Trace the user action to its callers, data, tests and guides. Challenge the weakest assumption and choose the simplest useful outcome before splitting work.
 
 - Feed `project-build plan NAME` a JSON object with action, scope, tasks keyed by ID, integrate and verify. Each task needs goal and check. Add needs, approved short context, inputs, exclusive writes and kind as appropriate. Both final stages need a check.

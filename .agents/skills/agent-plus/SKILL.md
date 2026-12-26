@@ -9,6 +9,8 @@ description: Route baseball research and analytical-product work through an inst
 
 Use when the user asks to use Agent+, start controlled baseball work, or route a new baseball project.
 
+For web interface requests follow the owning project’s AI_WORKFLOW.md section “Interface work” and its local design instructions. Keep setup checks separate from app changes.
+
 ## Purpose
 
 Confirm the project control plane, load bounded context, and route the task to the smallest matching Agent+ procedure.

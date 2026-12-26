@@ -10,6 +10,18 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
 
 class BuildTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # One installed tool pair, with a separate project and home per test.
+        tools = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tools.cleanup)
+        sandbox = Path(tools.name)
+        cls.queue = sandbox / "bin" / "project-work"
+        cls.queue.parent.mkdir()
+        cls.build = cls.queue.with_name("project-build")
+        for script in (cls.queue, cls.build):
+            shutil.copy2(SCRIPTS / script.name, script)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -17,11 +29,6 @@ class BuildTest(unittest.TestCase):
         self.home = sandbox / "home"
         self.root = sandbox / "project"
         self.root.mkdir()
-        self.queue = sandbox / "bin" / "project-work"
-        self.queue.parent.mkdir()
-        self.build = self.queue.with_name("project-build")
-        for script in (self.queue, self.build):
-            shutil.copy2(SCRIPTS / script.name, script)
         self.brief = {
             "action": "Coach compares two pitchers",
             "scope": "Synthetic only",

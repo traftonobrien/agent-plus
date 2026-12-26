@@ -12,6 +12,8 @@ For example, if you correct a pitch tag halfway through a study, which results c
 
 [Try the demo](#try-it-locally) · [Start a project](#quick-start) · [Resume a project](#pick-up-where-you-left-off) · [Upgrade](docs/bootstrap-a-baseball-project.md#check-and-upgrade-agent) · [Latest release](https://github.com/traftonobrien/agent-plus/releases/latest)
 
+For frontend work, [use your own design system](docs/interface-work.md). Agent+ coordinates the build and review while each project keeps its brand and decisions.
+
 ## Try it locally
 
 Run this example on macOS or Linux with Git and Python 3.10 or later. It uses synthetic data and runs without an AI account or API key.

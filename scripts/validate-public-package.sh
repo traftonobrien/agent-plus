@@ -75,6 +75,11 @@ docs/attribution/DIETRICH-GEBERT-LICENSE.txt
 docs/project-integration-and-upstream.md
 docs/release-candidate-verification.md
 scripts/agent-plus
+scripts/agent_plus_ui.py
+scripts/package_tests.py
+tests/test_package_tests.py
+docs/interface-work.md
+tests/test_ui.py
 scripts/agent-plus-init.sh
 scripts/agent_plus_init_commit.py
 scripts/agent-plus-doctor.sh
@@ -143,7 +148,7 @@ for script in scripts/*.sh bootstrap/base/scripts/*.sh; do
   sh -n "$script"
 done
 
-python3 -m unittest discover -s tests -p 'test_*.py' >/dev/null
+python3 -m scripts.package_tests >/dev/null
 python3 scripts/anti_loop_guard.py \
   --ledger .agent-plus/engineering-boundaries.json \
   --packet .agent-plus/engineering-closure-example.json >/dev/null

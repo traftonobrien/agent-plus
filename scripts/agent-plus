@@ -4,12 +4,13 @@ set -eu
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 COMMAND=${1-}
 [ -n "$COMMAND" ] || {
-  printf '%s\n' 'Usage: scripts/agent-plus init|adopt|doctor|status|upgrade|recover|projects|context [arguments]'
+  printf '%s\n' 'Usage: scripts/agent-plus init|adopt|doctor|status|upgrade|recover|projects|context|ui [arguments]'
   exit 2
 }
 shift
 
 case "$COMMAND" in
+  ui) exec python3 -I -B "$ROOT_DIR/scripts/agent_plus_ui.py" "$@" ;;
   init) exec "$ROOT_DIR/scripts/agent-plus-init.sh" "$@" ;;
   adopt)
     exec python3 "$ROOT_DIR/scripts/agent_plus_manager.py" adopt "$@"

@@ -12,12 +12,27 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class StartupContextTests(unittest.TestCase):
-    def make_project(self, base: Path) -> Path:
+    @classmethod
+    def setUpClass(cls):
+        # Keep a private executable, never a link to the working tree. Check a
+        # healthy first launch before timing individual startup failure paths.
+        scratch = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        cls.context = Path(shutil.copy2(ROOT / 'scripts/ai-context.sh', root))
+        project = cls.make_project(root)
+        result = subprocess.run([str(project / 'scripts/ai-context.sh')], cwd=root,
+                                capture_output=True, text=True, timeout=10, check=True)
+        if 'AGENTS.md CONTENT' not in result.stdout:
+            raise AssertionError('missing startup context')
+
+    @classmethod
+    def make_project(cls, base: Path) -> Path:
         project = base / 'project with spaces'
         (project / 'scripts').mkdir(parents=True)
         (project / '.planning').mkdir()
         (project / '.agent-plus').mkdir()
-        shutil.copy2(ROOT / 'scripts/ai-context.sh', project / 'scripts/ai-context.sh')
+        os.link(cls.context, project / 'scripts/ai-context.sh')
         for name in ['AGENTS.md', 'AI_WORKFLOW.md', 'ESSENTIAL_WORK_PROTOCOL.md', 'AI_AGENT_OUTPUT_POLICY.md', '.claude-memory.md', '.planning/STATE.md']:
             (project / name).write_text(f'{name} CONTENT\n', encoding='utf-8')
         return project

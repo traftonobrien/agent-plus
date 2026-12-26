@@ -1,7 +1,7 @@
 {
   "schema_version": "agent-plus-release-candidate/v2",
-  "current_version": "0.6.1",
-  "candidate_version": "0.6.4",
-  "base_commit": "42bfd983845d2801e4ae74e6d4b4367e13013163",
-  "manifest_path": ".planning/essential-tasks/controller-064.txt"
+  "current_version": "0.6.4",
+  "candidate_version": "0.6.5",
+  "base_commit": "87286555f09d08e140bb8e6ae56d5e49b5c145a5",
+  "manifest_path": ".planning/essential-tasks/ui-065.txt"
 }

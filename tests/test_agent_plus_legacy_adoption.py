@@ -465,7 +465,6 @@ class AgentPlusLegacyAdoptionTests(unittest.TestCase):
             valid_root.mkdir()
             target = self.make_legacy_target(valid_root)
             self.run_command("adopt", "--target", str(target), "--profile", "research")
-            self.make_fifo_hook(target)
             canonical_context, bootstrap_context = self.make_context_copies(target)
             checks = [
                 (
@@ -483,6 +482,11 @@ class AgentPlusLegacyAdoptionTests(unittest.TestCase):
                 ("canonical context", [str(canonical_context)]),
                 ("bootstrap context", [str(bootstrap_context)]),
             ]
+            # Establish that each fresh entry point works before measuring
+            # how quickly the same command rejects a hook with no writer.
+            for _, command in checks:
+                self.run_target_command(target, command, timeout=10)
+            self.make_fifo_hook(target)
             for label, command in checks:
                 result = self.run_target_command(
                     target,

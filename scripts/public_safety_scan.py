@@ -24,6 +24,11 @@ def scan(root: Path) -> list[str]:
     )
     blocked = []
     for name in sorted(set(result.stdout.decode().split("\0")) - {""}):
+        parts = tuple(part.casefold() for part in Path(name).parts)
+        if any(parts[i:i+2] in ((".agent-plus", "ui.md"), (".agent-plus", "ui-evidence"))
+               for i in range(len(parts)-1)):
+            blocked.append("private UI material excluded from publication")
+            continue
         path = root / name
         if path.is_symlink():
             blocked.append(name + ": symlink")

@@ -200,6 +200,27 @@ class ReleaseCandidateVerifierTests(unittest.TestCase):
         self.write_manifest()
         self.verify()
 
+    def test_detached_batch_round_trips_raw_blobs_and_literal_names(self) -> None:
+        files = {
+            '"quoted"': MODULE.FileValue("100755", b"\x00\xff\r\n"),
+            "-dash": MODULE.FileValue("100644", b"\x00\xff\r\n"),
+            "space/\tname": MODULE.FileValue("100644", b""),
+        }
+        with mock.patch.object(MODULE, "_detached_git", wraps=MODULE._detached_git) as git:
+            tree = MODULE._stage_files(self.root, files, self.env)
+        self.assertEqual(sum(c.args[1][0] == "hash-object" for c in git.call_args_list), 1)
+        self.assertEqual(MODULE._base_files(self.root, tree)[0], files)
+
+    def test_detached_batch_rejects_incomplete_extra_or_reordered_ids(self) -> None:
+        files = {p: MODULE.FileValue("100644", p.encode()) for p in ("a", "b")}
+        a, b = ((MODULE._blob_oid(v.data) + "\n").encode() for v in files.values())
+        for response in (a, a + b + b, b + a, a + a):
+            with self.subTest(response=response), mock.patch.object(
+                MODULE, "_detached_git", side_effect=[b"", response]
+            ) as git, self.assertRaisesRegex(MODULE.CandidateError, "E_DETACHED_OBJECT"):
+                MODULE._stage_files(self.root, files, self.env)
+            self.assertEqual(git.call_count, 2)
+
     def test_extra_public_path_blocks(self) -> None:
         self.write("extra.txt", "unlisted\n")
         with self.assertRaisesRegex(MODULE.CandidateError, "E_SCOPE_MISMATCH"):

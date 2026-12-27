@@ -72,6 +72,50 @@ class BuildTest(unittest.TestCase):
         self.cmd(self.queue, "finish", name, job["id"], job["ticket"],
                  result or "Checked " + job["id"], cwd=cwd)
 
+    def test_pack_keeps_claims_private_and_finishes_separate(self):
+        self.brief["tasks"] = {f"id{i}": {"kind": "batch", "goal": f"Compare row {i}", "check": "Match",
+                                        "context": ["excerpt"]} for i in range(4)}
+        self.plan()
+        result = self.cmd(self.build, "next", "example", "--pack", "--limit", "4")
+        first, last = result["assignments"]
+        self.assertEqual([x["id"] for x in first["claims"]], ["id0", "id1", "id2"])
+        self.assertEqual(len(last["claims"]), 1)
+        self.assertEqual(first["brief"]["context"], {"excerpt": "Approved fixture excerpt"})
+        self.assertEqual(first["brief"]["goals"], [
+            f"Coach compares two pitchers\nSynthetic only\nCompare row {i}" for i in range(3)])
+        self.assertTrue(last["brief"]["goal"].endswith("Compare row 3"))
+        for group in result["assignments"]:
+            for claim in group["claims"]:
+                for value in claim.values():
+                    self.assertNotIn(value, json.dumps(group["brief"]))
+        a, b, c = first["claims"]
+        self.cmd(self.queue, "finish", "example", a["id"], a["ticket"], "checked")
+        self.cmd(self.queue, "release", "example", b["id"], b["ticket"])
+        (self.root / "excerpt").write_text("edited")
+        self.cmd(self.queue, "finish", "example", c["id"], c["ticket"], "invalid", ok=False)
+        self.assertEqual(self.cmd(self.build, "metrics", "example")["finishes"], 1)
+        retry, = self.next_jobs("--task", b["id"])
+        self.assertNotEqual(retry["ticket"], b["ticket"])
+        self.assertEqual(retry["brief"]["context"], {"excerpt": "edited"})
+
+    def test_pack_respects_boundaries(self):
+        basic = {"kind": "batch", "goal": "Compare", "check": "Match"}
+        self.brief["tasks"] = {
+            "base": basic, "diff": dict(basic, check="Other"), "context": dict(basic, context=["excerpt"]),
+            "input": dict(basic, inputs=["fixture"]), "write": dict(basic, writes=["file"]),
+            "a": dict(basic, kind="challenge"), "b": dict(basic, kind="challenge"),
+            "c": dict(basic, kind="build"), "d": dict(basic, kind="build"),
+            "e": dict(basic, needs=["base"]), "f": dict(basic, needs=["base"]),
+        }
+        self.plan()
+        def take():
+            return self.cmd(self.build, "next", "example", "--pack", "--limit", "12")["assignments"]
+        groups = take()
+        self.assertEqual(len(groups), 9)
+        base = groups[0]["claims"][0]
+        self.cmd(self.queue, "finish", "example", "base", base["ticket"], "checked")
+        self.assertEqual(len(take()), 2)
+
     def test_controller_uses_one_process(self):
         # A child launch raises before it can change the queue.
         probe = """

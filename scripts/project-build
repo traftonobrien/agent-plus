@@ -152,6 +152,29 @@ def assignment(job):
     return {"id": name, "ticket": ticket, "owner": owner, "brief": {**job, **routing}}
 
 
+def pack(jobs):
+    """Group adjacent read-only batch items. Never pass queue IDs or tickets to a worker."""
+    groups = []
+    previous = None
+    for job in jobs:
+        brief = job["brief"]
+        claim = {"id": job["id"], "ticket": job["ticket"]}
+        eligible = (job["owner"] == "worker" and brief["kind"] == "batch"
+                    and not brief["writes"] and not brief["results"])
+        common = {k: v for k, v in brief.items() if k != "goal"} if eligible else None
+        if common is not None and common == previous and len(groups[-1]["claims"]) < 3:
+            group = groups[-1]
+            group["claims"].append(claim)
+            shared = group["brief"]
+            if "goal" in shared:
+                shared["goals"] = [shared.pop("goal")]
+            shared["goals"].append(brief["goal"])
+        else:
+            groups.append({"owner": job["owner"], "claims": [claim], "brief": brief.copy()})
+        previous = common
+    return groups
+
+
 def compact(summary):
     tasks = summary.pop("tasks")
     summary["running"] = [k for k, t in tasks.items() if t["state"] == "running"]
@@ -240,7 +263,8 @@ def run(args):
         flags = ["--task", args.task] if args.task is not None else []
         limit = 1 if args.limit is None else args.limit
         wave = work("next", args.name, "--build", "--limit", str(limit), *flags)
-        return {"jobs": [assignment(job) for job in wave["jobs"]]}
+        jobs = [assignment(job) for job in wave["jobs"]]
+        return {"assignments": pack(jobs)} if args.pack else {"jobs": jobs}
     if args.action == "resume" and args.name is None:
         return work("overview")
     if args.action == "plan":
@@ -272,6 +296,7 @@ def main():
         command.add_argument("name")
         if action == "next":
             command.add_argument("--limit", type=int)
+            command.add_argument("--pack", action="store_true", help="combine compatible read-only batch briefs")
             command.add_argument("--task", help="select one task after checking its current files")
     preview = commands.add_parser("guide", help="inspect the next wave and project checks without claiming")
     preview.add_argument("name")

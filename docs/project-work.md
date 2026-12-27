@@ -77,6 +77,14 @@ The controller labels each new build when it creates the plan. Ordinary plans ca
 
 Both commands withhold prerequisite summaries from challenge jobs and skip stale build tasks unless explicitly selected. Use the same tool pair and working directory throughout.
 
+## Worker briefs
+
+For repeated decisions under one rule, the controller can use `project-build next NAME --limit 3 --pack` after checking that one worker may see all three goals. The limit still counts tasks. Budget for separate workers if the tasks differ. Use ordinary `next` for independent judgments, different permissions or a required model split.
+
+Packing returns `assignments` instead of `jobs`. Each assignment keeps its owner and has private `claims` (ID and ticket) plus a worker `brief`. Up to three adjacent read-only `batch` jobs can share one brief when their checks, inputs, context and routing match and they have no earlier results. All other jobs stay separate. The queue never starts a model.
+
+Send only the approved brief with the budget and stop conditions. A single task keeps `goal`. For `goals`, request one answer per position in order. Match the answers to claims in that order, check for omissions and duplicates and verify each result separately. Release stopped claims individually. Recheck only unresolved items after inspection. The default command and existing plans are unchanged.
+
 ## Before the next wave
 
 Describe what the user should be able to do. The controller handles these commands. For small edits, go straight to the change and the closest check.

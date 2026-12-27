@@ -25,7 +25,10 @@ def read_document(relative):
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise OSError("not a regular file")
             if relative not in state_files:
-                return source.read()
+                content = source.read()
+                if not content.strip():
+                    raise SystemExit(f"Managed context file is empty: {relative}")
+                return content
 
             current = []
             for line in source:
@@ -85,8 +88,10 @@ def workspace_identity():
     git = ["git", "-C", str(root)]
     head = subprocess.run([*git, "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
     dirty = subprocess.run([*git, "status", "--porcelain"], capture_output=True)
+    if dirty.returncode:
+        raise SystemExit("Cannot determine workspace identity: git status failed")
     version = (root / "VERSION").read_text().strip() if (root / "VERSION").is_file() else "unavailable"
-    return (f"## Workspace identity\nVERSION={version}; HEAD={head.stdout.strip()}; "
+    return (f"## Workspace identity\nVERSION={version}; HEAD={head.stdout.strip() or 'unavailable'}; "
             f"dirty={bool(dirty.stdout)}. Version labels do not certify current bytes.\n")
 
 
@@ -116,9 +121,10 @@ def main():
         legacy = adoption.exists()
     else:
         run_startup_hook()
-        workflow = root / "AI_WORKFLOW.md"
-        if workflow.is_symlink() or not workflow.is_file():
-            raise SystemExit("Managed context file is missing or unsafe: AI_WORKFLOW.md")
+
+    # Both startup routes can rewrite procedures after the initial checks.
+    for relative in procedures:
+        read_document(relative)
 
     # Buffer the complete packet so a late failure never emits partial instructions.
     packet = []
@@ -128,8 +134,6 @@ def main():
             continue
         content = read_document(relative)
         if relative == "AGENTS.md" and loaded_instructions is not None:
-            if not content.strip():
-                raise SystemExit("Managed context file is empty: AGENTS.md")
             if content == loaded_instructions:
                 continue
         packet.append(f"## {relative}\n{content.rstrip()}\n")

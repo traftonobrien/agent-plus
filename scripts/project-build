@@ -2,6 +2,7 @@
 """Turn one controller brief into an ordinary project-work plan. No commands from briefs run."""
 import argparse
 import json
+import os
 import subprocess
 import sys
 from collections import Counter
@@ -18,8 +19,9 @@ def unique(pairs):
     return obj
 
 
-def work(*args, plan=None):
+def work(*args, plan=None, view=None):
     result = subprocess.run([QUEUE, *args], check=False, stdout=subprocess.PIPE,
+                            env=dict(os.environ, AGENT_PLUS_BUILD_VIEW=view) if view else None,
                             input=None if plan is None else json.dumps(plan).encode())
     if result.returncode:
         raise SystemExit(result.returncode)
@@ -238,7 +240,7 @@ def run(args):
         brief = json.loads(raw.decode(), object_pairs_hook=unique)
         result = work("plan", args.name, "--build", plan=compile_plan(brief))
     else:
-        result = work("status", args.name, "--build")
+        result = work("status", args.name, "--build", view=args.action)
     summary = board(result)
     if args.action == "resume":
         return compact(summary)
@@ -276,7 +278,8 @@ def main():
     commands.add_parser("metrics", help="show recorded counts for a build or this root").add_argument("name", nargs="?")
     commands.add_parser("retire", help="permanently set aside an inactive build and keep its history").add_argument("name")
     commands.add_parser("resume").add_argument("name", nargs="?")
-    print(json.dumps(run(cli.parse_args()), indent=2))
+    result = run(cli.parse_args())
+    print(json.dumps(result, indent=2) if sys.stdout.isatty() else json.dumps(result, separators=(",", ":")))
 
 
 if __name__ == "__main__":

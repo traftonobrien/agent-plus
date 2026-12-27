@@ -113,7 +113,11 @@ Check the conversation and existing authority first. If a question is necessary,
 
 Named guide, status and resume show current decisions for that folder and build. The controller checks live authority before acting. Notes never grant permission, dispatch a job or lift a hold. Keep blocked actions out of assignments. An independent approval for another action stays in scope. The queue never forwards these notes to workers. Continue counting actual interruptions only with `mark`.
 
-Guide flags shared inputs in the selected batch, excluding independent challengers. With a host-provided `CODEX_THREAD_ID` or `CLAUDE_CODE_SESSION_ID`, an identical guide or underlying build status read also produces a stderr reminder. The local queue stores one digest per build of the last observed session, operation, limit and result. A matching summary does not prove unchanged files. Every check still runs. No shell history, chat logs or unrelated tool calls are monitored.
+Guide flags inputs shared by selected workers, excluding independent challengers. Piped `project-build` output uses compact JSON. Terminals keep indentation.
+
+With `CODEX_THREAD_ID` or `CLAUDE_CODE_SESSION_ID`, the queue warns on stderr when you repeat the same successful guide, status, named resume or recall read. Opening full status after a summary is a distinct read. Failed lookups leave the previous read intact. Retired builds skip reminders.
+
+The queue stores one digest per build covering the last observed session, view, limit and result. Every file check still runs. The queue never reads chat logs, shell history or unrelated tool calls.
 
 ### Measuring progress
 

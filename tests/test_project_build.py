@@ -71,6 +71,60 @@ class BuildTest(unittest.TestCase):
         self.cmd(self.queue, "finish", name, job["id"], job["ticket"],
                  result or "Checked " + job["id"], cwd=cwd)
 
+    def test_repeat_notice_distinguishes_build_views(self):
+        self.plan()
+        for session in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"):
+            env = dict(os.environ, HOME=str(self.home))
+            env.pop("CODEX_THREAD_ID", None)
+            env[session] = "test-" + session
+            previous = None
+            for view in ("resume", "status", "status", "resume", "resume"):
+                result = subprocess.run([self.build, view, "example"], env=env, cwd=self.root,
+                                        capture_output=True, text=True, check=True, timeout=10)
+                self.assertEqual("Repeated" in result.stderr, view == previous)
+                self.assertEqual("tasks" in json.loads(result.stdout), view == "status")
+                previous = view
+
+    def test_recall_tracks_only_successful_reads(self):
+        def read(view, *, ok=True, repeated=False):
+            result = subprocess.run([self.build, view, name], cwd=self.root, text=True,
+                                    env=dict(os.environ, HOME=str(self.home), CODEX_THREAD_ID="fixture"),
+                                    capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
+            self.assertEqual("Repeated" in result.stderr, repeated, result.stderr)
+            if not ok:
+                self.assertEqual(result.stdout, "")
+                self.assertIn("no current verified result" if name in ("new", "stale") else "no curated lesson",
+                              result.stderr)
+
+        for name, note in (("new", None), ("missing", "Checked"), ("empty", "Reuse: "), ("stale", "Reuse: test")):
+            with self.subTest(name=name):
+                self.plan(name)
+                if note:
+                    for job in self.next_jobs("--limit", "2", name=name):
+                        self.finish(job, name=name)
+                    self.finish(self.next_jobs(name=name)[0], name=name)
+                    self.finish(self.next_jobs(name=name)[0], note, name=name)
+                if name == "stale":
+                    read("recall")
+                    read("recall", repeated=True)
+                    (self.root / "fixture").write_text("v2")
+                read("status")
+                read("recall", ok=False)
+                read("recall", ok=False)
+                read("status", repeated=True)
+
+        self.cmd(self.build, "retire", name)
+        for view in ("resume", "status", "guide"):
+            read(view)
+            read(view)
+
+    def test_piped_guide_is_compact_json(self):
+        self.plan()
+        raw = subprocess.check_output([self.build, "guide", "example"], cwd=self.root,
+                                      env=dict(os.environ, HOME=str(self.home)), text=True, timeout=10)
+        self.assertEqual(raw, json.dumps(json.loads(raw), separators=(",", ":")) + "\n")
+
     def test_decision_retry_and_revision_checks(self):
         self.plan()
         command = (self.build, "decision", "example", "publish", "release")

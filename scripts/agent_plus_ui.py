@@ -85,20 +85,34 @@ def compare(before: Path, after: Path) -> int:
     if a.size != b.size:
         print("UI_DIFFERENT dimensions")
         return 1
-    # Keep only the single-channel mask at full size, including RGB changes under zero alpha.
-    mask = Image.new("L", a.size)
+    changed = 0
+    left, top, right, bottom = a.width, a.height, 0, 0
     tile = 512
     for y in range(0, a.height, tile):
         for x in range(0, a.width, tile):
             box = (x, y, min(x + tile, a.width), min(y + tile, a.height))
-            red, green, blue, alpha = ImageChops.difference(a.crop(box), b.crop(box)).split()
-            changed_tile = ImageChops.lighter(
+            diff = ImageChops.difference(a.crop(box), b.crop(box))
+            # Include RGB differences even under zero alpha.
+            try:
+                region = diff.getbbox(alpha_only=False)
+            except TypeError:  # Older Pillow only checks alpha. Use the merged mask below.
+                region = None
+            else:
+                if not region:
+                    continue
+                if region != (0, 0, diff.width, diff.height):
+                    diff = diff.crop(region)
+            red, green, blue, alpha = diff.split()
+            mask = ImageChops.lighter(
                 ImageChops.lighter(red, green), ImageChops.lighter(blue, alpha)
             )
-            mask.paste(changed_tile, box)
-    bounds = mask.getbbox()
-    if bounds:
-        changed = mask.width * mask.height - mask.histogram()[0]
+            region = region or mask.getbbox()
+            if region:
+                changed += mask.width * mask.height - mask.histogram()[0]
+                left, top = min(left, x + region[0]), min(top, y + region[1])
+                right, bottom = max(right, x + region[2]), max(bottom, y + region[3])
+    if changed:
+        bounds = (left, top, right, bottom)
         print(f"UI_DIFFERENT pixels={changed} bounds={bounds}")
         return 1
     print("UI_IDENTICAL pixels only")

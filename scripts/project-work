@@ -183,9 +183,13 @@ def reservations(reads, writes):
             for kind, paths in (("read", reads), ("write", writes))}
 
 
-def conflicts(a, b):
-    return any(overlap(x, y) for first, second in ((a, b), (b, a))
-               for x in first["write"] for y in second["read"] + second["write"])
+def first_blocker(active, kind, paths):
+    if not paths:
+        return None
+    for owner, held in active:
+        if any(overlap(x, y) for x in held[kind] for y in paths):
+            return owner
+    return None
 
 
 def changed_file(files, cache):
@@ -259,8 +263,7 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None):
         locks = reservations(inputs, task["writes"])
         versions = {p: records[p]["version"] for p in parents}
         # A completed output can be read concurrently but never reused mid-write.
-        read_only = reservations(sources[name], [])
-        writing = next((owner for owner, held in active if conflicts(read_only, held)), None)
+        writing = first_blocker(active, "write", locks["read"] + locks["write"])
         path = checking = None
         try:
             if not writing and old and versions == old["parents"]:
@@ -274,7 +277,8 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None):
                 if unchanged:
                     tasks[name] = {"state": "done", "result": old["result"]}
                     continue
-            blocker = writing or next((owner for owner, held in active if conflicts(locks, held)), None)
+            # Writers were checked above. Only a new write can block on a reader.
+            blocker = writing or first_blocker(active, "read", locks["write"])
             if blocker:
                 tasks[name] = {"state": "busy", "blocked_by": blocker}
                 if preview:

@@ -231,7 +231,7 @@ def read_inputs(task):
     return context, hashes
 
 
-def wave(plan, records, active, limit, selected, *, preview=False, cache=None):
+def wave(plan, records, active, limit, selected, *, preview=False, cache=None, lesson=False):
     """Evaluate parents first. A dependency's entire input tree stays reserved while in use."""
     # The plan determines the protections, regardless of which client claimed it.
     build = is_build_plan(plan)
@@ -244,6 +244,8 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None):
         task = plan[name]
         old = records.get(name, {})
         if "ticket" in old:
+            if lesson:
+                break
             tasks[name] = {"state": "running", "claim": old["claim"]}
             if preview:
                 try:
@@ -277,6 +279,10 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None):
                 if unchanged:
                     tasks[name] = {"state": "done", "result": old["result"]}
                     continue
+            # Every feature feeds integration and verification. One unfinished task
+            # rules out this prior lesson, so skip readiness checks and later tasks.
+            if lesson:
+                break
             # Writers were checked above. Only a new write can block on a reader.
             blocker = writing or first_blocker(active, "read", locks["write"])
             if blocker:
@@ -304,6 +310,8 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None):
                 continue
             context, hashes = read_inputs(task)
         except (OSError, ValueError) as exc:
+            if lesson:
+                break
             # A new malformed text batch rolls back as a unit. A broken saved result
             # cannot prevent the controller from claiming an unrelated branch.
             if isinstance(exc, InvalidBrief) and not old:
@@ -450,7 +458,8 @@ def guide(db, scope, plan, records, active, limit):
             result = recorded.get("verify", {}).get("result", "")
             if not result.startswith("Reuse: ") or not result[7:].strip() or files.isdisjoint(declared_files(prior)):
                 continue
-            if wave(prior, recorded, active, 0, None, cache=cache)["tasks"]["verify"]["state"] == "done":
+            previous = wave(prior, recorded, active, 0, None, cache=cache, lesson=True)
+            if previous["tasks"].get("verify", {}).get("state") == "done":
                 lessons.append({"source": name, "candidate": result[7:].strip()})
                 if len(lessons) == 3:
                     break

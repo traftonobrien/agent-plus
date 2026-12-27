@@ -12,6 +12,7 @@ import stat
 import sys
 import time
 import unicodedata
+from contextlib import closing, contextmanager
 from graphlib import TopologicalSorter
 from pathlib import Path
 
@@ -72,12 +73,21 @@ def checked_path(name):
     return path
 
 
-def fingerprint(name, context=None):
+@contextmanager
+def checked_stream(name):
     path = checked_path(name)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(fd)
         require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1, "unsafe input")
+        yield stream, before
+        after = path.stat()
+        require(os.path.samestat(before, after) and before.st_ctime_ns == after.st_ctime_ns,
+                "file changed while reading")
+
+
+def fingerprint(name, context=None):
+    with checked_stream(name) as (stream, before):
         digest = hashlib.sha256(str(stat.S_IMODE(before.st_mode)).encode() + b":")
         if context is None:
             for block in iter(lambda: stream.read(262144), b""):
@@ -87,9 +97,6 @@ def fingerprint(name, context=None):
             require(len(data) <= TEXT_LIMIT and b"\0" not in data, "use a short approved text excerpt")
             context[name] = data.decode()
             digest.update(data)
-        after = path.stat()
-        require(os.path.samestat(before, after) and before.st_ctime_ns == after.st_ctime_ns,
-                "file changed while reading")
         return digest.hexdigest()
 
 
@@ -255,7 +262,7 @@ class InvalidBrief(ValueError):
     """An unreadable or oversized text brief cannot be partially dispatched."""
 
 
-def read_inputs(task):
+def read_inputs(task, first):
     context, hashes = {}, {}
     remaining = TEXT_LIMIT
     for path in task["context"]:
@@ -266,7 +273,12 @@ def read_inputs(task):
         except ValueError as exc:
             raise InvalidBrief(str(exc)) from exc
     for path in task["inputs"]:
-        hashes[path] = fingerprint(path)
+        if path in first:
+            # Reopen for every reader. Compare the full contents again before commit.
+            with checked_stream(path):
+                hashes[path] = first[path]
+        else:
+            hashes[path] = fingerprint(path)
     return context, hashes
 
 
@@ -275,6 +287,7 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None, l
     # The plan determines the protections, regardless of which client claimed it.
     build = is_build_plan(plan)
     tasks, jobs, sources = {}, [], {}
+    first, shared = {}, set()
     writers = ReservationIndex(active, "write")
     readers = ReservationIndex(active, "read")
     if cache is None:
@@ -349,7 +362,7 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None, l
                 tasks[name]["reason"] = reason
             if len(jobs) >= limit or (selected and selected != name) or (build and old and not selected):
                 continue
-            context, hashes = read_inputs(task)
+            context, hashes = read_inputs(task, first)
         except (OSError, ValueError) as exc:
             if lesson:
                 break
@@ -364,6 +377,11 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None, l
                 raise
             continue
         # Selection, reservations and input validation are identical through this point.
+        for pointer in task["inputs"]:
+            if pointer in first:
+                shared.add(pointer)
+            else:
+                first[pointer] = hashes[pointer]
         active.append((name, locks))
         if preview:
             jobs.append({"id": name})
@@ -379,6 +397,9 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None, l
         if "kind" in task:
             job["kind"] = task["kind"]
         jobs.append(job)
+    # Never reuse a digest across calls or trust timestamps for mapped writes.
+    for pointer in sorted(shared):
+        require(fingerprint(pointer) == first[pointer], f"shared input changed during batch: {pointer}")
     if preview:
         return {"tasks": tasks, "selected": [job["id"] for job in jobs]}
     if limit and not jobs and not selected:
@@ -723,7 +744,7 @@ def main(argv, source, view):
     database = STORE / "work.sqlite"
     require(not database.is_symlink() and (not database.exists() or (
         database.is_file() and database.stat().st_nlink == 1)), "unsafe database path")
-    with sqlite3.connect(database, timeout=10) as db:
+    with closing(sqlite3.connect(database, timeout=10)) as db, db:
         return run(db, args, incoming)
 
 

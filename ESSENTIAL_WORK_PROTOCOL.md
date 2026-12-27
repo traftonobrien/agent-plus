@@ -198,7 +198,7 @@ diagnostics, launchers, serializers, monkeypatches, and monitoring code are cons
 observability.
 
 Before promotion, the maker must produce one closed interface-consumer receipt and validate it with
-`scripts/interface_consumer_guard.py`. The receipt names deterministic search tokens and roots,
+`scripts/interface_consumer_guard.py`. The guard searches supported files across the repository. Declared roots must exist and do not limit discovery. The receipt names search tokens and roots,
 classifies every discovered consumer, and binds each consumer to an acceptance check. Omission is a
 `BLOCK`; an unchanged file is not proof that it is unaffected.
 

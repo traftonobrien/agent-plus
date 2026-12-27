@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -22,19 +23,9 @@ class AgentPlusLegacyAdoptionTests(unittest.TestCase):
         expected: int = 0,
         timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        try:
-            result = subprocess.run(
-                [str(COMMAND), *arguments],
-                cwd=ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
-                timeout=timeout,
-            )
-        except subprocess.TimeoutExpired as exc:
-            self.fail(f"command exceeded {timeout} seconds: {arguments}: {exc}")
-        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-        return result
+        return self.run_target_command(
+            ROOT, [str(COMMAND), *arguments], expected=expected, timeout=timeout,
+        )
 
     def run_target_command(
         self,
@@ -43,11 +34,13 @@ class AgentPlusLegacyAdoptionTests(unittest.TestCase):
         *,
         expected: int = 0,
         timeout: float | None = None,
+        env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         try:
             result = subprocess.run(
                 command,
                 cwd=target,
+                env=env,
                 text=True,
                 capture_output=True,
                 check=False,
@@ -57,6 +50,127 @@ class AgentPlusLegacyAdoptionTests(unittest.TestCase):
             self.fail(f"command exceeded {timeout} seconds: {command}: {exc}")
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return result
+
+    def test_canonical_doctor_preserves_relative_target(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "initialized project"
+            target.mkdir()
+            self.run_command(
+                "init", "--target", str(target), "--profile", "research",
+                "--brain-note", "Synthetic",
+            )
+            for cwd, relative in ((target, "."), (target.parent, target.name)):
+                with self.subTest(relative=relative):
+                    result = self.run_target_command(
+                        cwd, [str(COMMAND), "doctor", "--target", relative],
+                    )
+                    self.assertIn(str(target.resolve()), result.stdout)
+
+    def test_shell_init_ignores_cdpath_for_relative_target(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "project with spaces"
+            alternate = root / "alternate" / target.name
+            target.mkdir()
+            alternate.mkdir(parents=True)
+            self.run_target_command(
+                root,
+                [str(COMMAND), "init", "--target", target.name, "--profile", "research",
+                 "--brain-note", "Synthetic"],
+                env={**os.environ, "CDPATH": str(alternate.parent)},
+            )
+            self.assertTrue((target / ".agent-plus/install-manifest.json").is_file())
+            self.assertEqual(list(alternate.iterdir()), [])
+
+    def test_copied_doctor_ignores_cdpath_for_relative_target(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "project with spaces"
+            alternate = root / "alternate" / target.name
+            target.mkdir()
+            alternate.mkdir(parents=True)
+            self.run_command(
+                "init", "--target", str(target), "--profile", "research", "--brain-note", "Synthetic",
+            )
+            result = self.run_target_command(
+                root,
+                [str(target / "scripts/agent-plus-doctor.sh"), "--target", target.name],
+                env={**os.environ, "CDPATH": str(alternate.parent)},
+            )
+            self.assertIn(f"AGENT_PLUS_STRUCTURE_PASS ({target.resolve()})", result.stdout)
+
+    def test_shell_commands_print_usage_for_missing_values(self) -> None:
+        for flag in ("--target", "--profile", "--brain-note"):
+            with self.subTest(flag=flag):
+                result = self.run_command("init", flag, expected=2)
+                self.assertIn("Usage: scripts/agent-plus-init.sh", result.stdout)
+        result = self.run_target_command(
+            ROOT, [str(ROOT / "scripts/agent-plus-doctor.sh"), "--target"], expected=2,
+            env={**os.environ, "AGENT_PLUS_DOCTOR_FALLBACK": "1"},
+        )
+        self.assertIn("Usage: scripts/agent-plus-doctor.sh", result.stdout)
+        self.assertIn("[--readiness]", result.stdout)
+
+    def test_init_prints_working_doctor_command_for_quoted_target(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            target = root / "project \"quoted\" and 'sample'"
+            target.mkdir()
+            result = self.run_command(
+                "init", "--target", str(target), "--profile", "research", "--brain-note", "Synthetic",
+            )
+            next_command = next(line[6:] for line in result.stdout.splitlines() if line.startswith("Next: "))
+            doctor = self.run_target_command(root, ["/bin/sh", "-c", next_command])
+            self.assertIn(f"AGENT_PLUS_STRUCTURE_PASS ({target.resolve()})", doctor.stdout)
+
+    def test_copied_doctor_checks_titled_local_links_and_balanced_destinations(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            self.run_command(
+                "init", "--target", str(target), "--profile", "research", "--brain-note", "Synthetic",
+            )
+            managed = target / "AGENTS.md"
+            original = managed.read_text(encoding="utf-8")
+            manifest_path = target / ".agent-plus/install-manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            (target / "target(a(b)c)(d).md").write_text("Target.\n", encoding="utf-8")
+            (target / "missing(a(b").write_text("A different path.\n", encoding="utf-8")
+            (target / "sample (pic).png").touch()
+            (target / "open(.md").touch()
+            (target / "close).md").touch()
+            (target / "balance().md").touch()
+            (target / "angle > (part).md").touch()
+            (target / "back\\(part.md").touch()
+            for link, expected in (
+                ('[example](CLAUDE.md "Link title")', 0),
+                ('[example](missing.md "Link title")', 1),
+                ('[example](target(a(b)c)(d).md#anchor "Link title")', 0),
+                ('[example](missing(a(b)c)(d).md#anchor "Link title")', 1),
+                ('![example](<sample (pic).png>)', 0),
+                (r'[example](missing.md "An \"escaped\" title")', 1),
+                ("[example](missing.md 'Two\nlines')", 1),
+                (r"[example](missing.md (An \(aside\)))", 1),
+                (r'[example](CLAUDE.md "An \"escaped\" title")', 0),
+                ('[x](CLAUDE.md "unfinished\n\n[y](missing.md)\n\n")', 1),
+                (r'[example](open\(.md)', 0),
+                (r'[example](missing\(.md)', 1),
+                (r'[example](close\).md)', 0),
+                (r'[example](missing\).md)', 1),
+                (r'[example](balance\(\).md "Title")', 0),
+                (r'[example](<angle \> \(part\).md> "Title")', 0),
+                (r'[example](back\\\(part.md)', 0),
+            ):
+                with self.subTest(link=link):
+                    managed.write_text(original + f"\n{link}\n", encoding="utf-8")
+                    manifest["managed_files"]["AGENTS.md"] = hashlib.sha256(managed.read_bytes()).hexdigest()
+                    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                    result = self.run_target_command(
+                        target, [str(target / "scripts/agent-plus-doctor.sh"), "--target", "."], expected=expected,
+                    )
+                    if expected:
+                        self.assertIn("Broken local link in AGENTS.md: [REDACTED]", result.stderr)
+                    else:
+                        self.assertIn("Internal Markdown link paths: PASS", result.stdout)
 
     def make_fifo_hook(self, target: Path) -> None:
         hook = target / ".agent-plus/project-startup-check.sh"
@@ -166,7 +280,10 @@ class AgentPlusLegacyAdoptionTests(unittest.TestCase):
     def test_exact_adoption_preserves_owned_files_and_runs_fixed_hook_before_context(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             target = self.make_legacy_target(Path(directory))
+            owned_files = [target / name for name in (".claude-memory.md", ".planning/STATE.md")]
+            owned_before = [path.read_bytes() for path in owned_files]
             self.run_command("adopt", "--target", str(target), "--profile", "research")
+            self.assertEqual([path.read_bytes() for path in owned_files], owned_before)
             declaration = json.loads(
                 (target / ".agent-plus/legacy-adoption.json").read_text(encoding="utf-8")
             )
@@ -498,35 +615,37 @@ class AgentPlusLegacyAdoptionTests(unittest.TestCase):
 
     def test_subset_manifest_rejects_first_middle_last_without_context_header(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            temporary = Path(directory)
-            for position in ("first", "middle", "last"):
-                case_root = temporary / position
-                case_root.mkdir()
-                target = self.make_legacy_target(case_root)
-                self.run_command("adopt", "--target", str(target), "--profile", "research")
-                manifest_path = target / ".agent-plus/install-manifest.json"
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                managed = list(manifest["managed_files"])
-                index = {"first": 0, "middle": len(managed) // 2, "last": -1}[position]
-                managed.pop(index)
-                manifest["managed_files"] = {
-                    relative: manifest["managed_files"][relative] for relative in managed
-                }
+            target = self.make_legacy_target(Path(directory))
+            self.run_command("adopt", "--target", str(target), "--profile", "research")
+            canonical_context, bootstrap_context = self.make_context_copies(target)
+            manager_error = "Managed-file set does not match its Agent+ identity"
+            copied_error = "Install manifest managed-file set is not exact"
+            checks = (
+                ([str(COMMAND), "status", "--target", str(target)], manager_error),
+                ([str(COMMAND), "doctor", "--target", str(target)], manager_error),
+                ([str(target / "scripts/agent-plus-doctor.sh"), "--target", str(target)], copied_error),
+                ([str(canonical_context)], copied_error),
+                ([str(bootstrap_context)], copied_error),
+            )
+            for command, _ in checks:
+                self.run_target_command(target, command)
+
+            manifest_path = target / ".agent-plus/install-manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            complete_files = manifest["managed_files"]
+            names = list(complete_files)
+            for omitted in (names[0], names[len(names) // 2], names[-1]):
+                manifest["managed_files"] = complete_files.copy()
+                del manifest["managed_files"][omitted]
                 manifest_path.write_text(
                     json.dumps(manifest, indent=2, sort_keys=True) + "\n",
                     encoding="utf-8",
                 )
-                canonical_context, bootstrap_context = self.make_context_copies(target)
-                checks = [
-                    [str(COMMAND), "status", "--target", str(target)],
-                    [str(COMMAND), "doctor", "--target", str(target)],
-                    [str(target / "scripts/agent-plus-doctor.sh"), "--target", str(target)],
-                    [str(canonical_context)],
-                    [str(bootstrap_context)],
-                ]
-                for command in checks:
-                    result = self.run_target_command(target, command, expected=1)
-                    self.assertNotIn("## AGENTS.md", result.stdout)
+                for command, diagnostic in checks:
+                    with self.subTest(omitted=omitted, command=command):
+                        result = self.run_target_command(target, command, expected=1)
+                        self.assertIn(diagnostic, result.stderr)
+                        self.assertNotIn("## AGENTS.md", result.stdout)
 
 
 if __name__ == "__main__":

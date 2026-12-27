@@ -90,7 +90,7 @@ class SecurityGate(unittest.TestCase):
         self.assertEqual(result.returncode == 0, ok, f"{action}: {output}")
         return result.stdout
 
-    def brief(self):
+    def brief(self, base="upstream/trunk"):
         return {
             "makers": ["builder", "repair"],
             "planner": "planner",
@@ -103,7 +103,7 @@ class SecurityGate(unittest.TestCase):
             "recovery": "Revert edit",
             "skipped": "none",
             "changes": {
-                oid: "Inspected commit" for oid in self.git("rev-list", "upstream/trunk..HEAD").splitlines()
+                oid: "Inspected commit" for oid in self.git("rev-list", f"{base}..HEAD").splitlines()
             },
         }
 
@@ -424,7 +424,8 @@ class SecurityGate(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("switch", "-qc", "docs")
         self.commit("notes.md", "Copy change")
-        data = json.loads(self.gate("prepare", dict(self.brief_for_root())))
+        data = json.loads(self.gate("prepare", self.brief("origin/main")))
+        self.assertEqual(data["base_ref"], "refs/remotes/origin/main")
         self.assertEqual(data["required_groups"], [["CHANGE"]])
         self.assertEqual(data["minimum_risk"], "LOW")
         self.commit("payments.sql", "Example")
@@ -432,10 +433,6 @@ class SecurityGate(unittest.TestCase):
         self.assertEqual(state["minimum_risk"], "CRITICAL")
         self.assertIn(["REPLAY"], state["required_groups"])
         self.assertIn(["DATA"], state["required_groups"])
-
-    def brief_for_root(self):
-        self.git("update-ref", "refs/remotes/upstream/trunk", "main")
-        return self.brief()
 
 
 if __name__ == "__main__":

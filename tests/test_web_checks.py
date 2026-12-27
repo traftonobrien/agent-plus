@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -142,14 +143,30 @@ class WebChecks(unittest.TestCase):
         self.cli(ci=True, ok=False)
 
     def test_required_observations_fail_closed(self):
-        for response in (
-            "{}",
-            '{"owner":true,"owner":true}',
-            '{"owner":false}',
-            "true",
-        ):
-            self.driver.write_text(f"print({response!r})")
-            self.cli(ci=True, ok=False)
+        permissions = dict.fromkeys(("owner", "other", "anonymous", "revoked", "write"), True)
+        readiness = dict.fromkeys(("auth", "api", "backup", "restore", "payments"), True)
+        complete = json.dumps(permissions)
+        missing_owner = json.dumps({key: value for key, value in permissions.items() if key != "owner"})
+        failed_owner = json.dumps({**permissions, "owner": False})
+        rejected = "Missing or failed permissions checks."
+        cases = (
+            ("complete", complete, None),
+            ("missing", missing_owner, rejected),
+            ("false", failed_owner, rejected),
+            ("duplicate", complete[:-1] + ', "owner": true}', "permissions check failed or unavailable."),
+            ("non-object", "true", rejected),
+        )
+        for case, response, error in cases:
+            with self.subTest(case=case):
+                self.driver.write_text(
+                    f"import sys\nprint({response!r} if sys.argv[1] == 'permissions' "
+                    f"else {json.dumps(readiness)!r})\n"
+                )
+                output = self.cli(ci=True, ok=error is None)
+                if error is None:
+                    self.assertEqual(json.loads(output)["checks"]["permissions"], sorted(permissions))
+                else:
+                    self.assertIn(error, output)
 
     def test_base_controls_only_and_current_sha(self):
         self.add("web_tests.py", "raise SystemExit(1)")
@@ -201,14 +218,18 @@ for path in (Path("scratch"), Path.home() / "scratch", Path("../web_tests.py")):
     )
     def test_real_npm_rejects_missing_direct_and_transitive_dependencies(self):
         # Delegate only the offline graph check. Never contact a registry.
-        import shlex
-
         real = shlex.quote(shutil.which("npm"))
+        audit = json.dumps({
+            "auditReportVersion": 2,
+            "metadata": {"vulnerabilities": {"total": 0}},
+            "vulnerabilities": {},
+        })
         fake = self.home / "npm"
         fake.write_text(
             "#!/bin/sh\n"
             f'if [ "$1" = ls ]; then exec {real} "$@" --offline; fi\n'
-            "echo '{}'; exit 1\n"
+            '[ "$1" = audit ] || exit 1\n'
+            f"echo '{audit}'\n"
         )
         fake.chmod(0o700)
         self.env["PATH"] = str(self.home) + os.pathsep + self.env["PATH"]
@@ -235,6 +256,13 @@ for path in (Path("scratch"), Path.home() / "scratch", Path("../web_tests.py")):
         )
         for result in self.both(False):
             self.assertIn("npm dependency tree", result)
+        packages["node_modules/second"] = {"version": "1.0.0"}
+        self.add(
+            "package-lock.json",
+            json.dumps({"lockfileVersion": 3, "packages": packages}),
+        )
+        for result in self.both(True):
+            self.assertEqual(json.loads(result)["dependency_scan"], "npm")
         self.add("package-lock.json", '{"packages":{"":{}}}')
         self.both(False)
 

@@ -53,8 +53,7 @@ Recovery validates snapshot hashes, restores through copy-to-temp plus atomic re
 only committed candidate additions and retains recovery assets across partial restore failures.
 The initializer's internal `record` operation is exercised by installation tests.
 
-Project instructions, memory, planning state, evidence, data, and mutable ledgers stay behind the
-consumer project seam. They are not Agent+ managed files. Project-specific rules live in
+Agent+ manages the framework instructions. The consumer owns local rules, memory, planning state, evidence, data and mutable ledgers. Project-specific rules live in
 `.agent-plus/PROJECT.md`. This separation lets Agent+ evolve without replacing scientific state.
 
 The [sync procedure](../skills/agent-plus-sync/SKILL.md) handles a named set through the existing

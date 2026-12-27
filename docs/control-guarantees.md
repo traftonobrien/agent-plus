@@ -50,7 +50,7 @@ required for unsupported binary or generated runtime consumers. Lexical discover
 symbol resolution. Independent review still owns that limit.
 
 The supported suffixes include R, R Markdown, Quarto, SQL, YAML, and notebooks, plus the existing
-Python, JavaScript, shell, Markdown, and JSON formats. Exclusions are fixed in the guard, not a caller
+Python, JavaScript, shell, Markdown, and JSON formats. The guard also checks extensionless scripts that start with `#!`, even if the executable bit was lost. An unreadable directory blocks closure. Exclusions are fixed in the guard, not a caller
 field. Consumer acceptance check strings describe checks. They are not execution receipts.
 
 A required smoke uses `.agent-plus/interface-smoke.json` and `.agent-plus/interface-smoke.log`.

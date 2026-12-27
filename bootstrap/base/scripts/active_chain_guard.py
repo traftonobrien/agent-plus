@@ -25,6 +25,7 @@ TOP_LEVEL_FIELDS = {
     "hard_boundaries",
 }
 STAGE_FIELDS = {"id", "role", "status", "evidence"}
+MODES = ("continue", "closeout")
 CHAIN_STATUSES = {"active", "pass", "null", "block"}
 STAGE_STATUSES = {"pending", "pass", "null", "block"}
 ROLES = {"controller", "explorer", "maker", "evaluator", "verifier", "owner", "closeout"}
@@ -179,6 +180,8 @@ def _validate_stage_shape(root: Path, stages: Any) -> list[dict[str, Any]]:
 
 
 def validate(path: Path, root: Path, mode: str) -> str:
+    if mode not in MODES:
+        raise _error("BLOCK_CHAIN_MODE", f"expected one of {', '.join(MODES)}")
     value = _load_capsule(path, root)
     if set(value) != TOP_LEVEL_FIELDS or value.get("schema_version") != SCHEMA:
         raise _error("BLOCK_CHAIN_SCHEMA", "unknown, missing, or unsupported top-level field")
@@ -258,7 +261,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--capsule", type=Path, required=True)
     parser.add_argument("--root", type=Path, default=Path.cwd())
-    parser.add_argument("--mode", choices=("continue", "closeout"), required=True)
+    parser.add_argument("--mode", choices=MODES, required=True)
     args = parser.parse_args()
     try:
         print(validate(args.capsule, args.root, args.mode))

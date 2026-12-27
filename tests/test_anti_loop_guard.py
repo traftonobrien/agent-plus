@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import copy
 import json
+import select
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 
 from scripts.anti_loop_guard import (
@@ -640,11 +642,17 @@ class ReceiptTests(GuardTestCase):
         self.assertEqual(first, second)
 
     def test_receipt_binds_packet_and_full_ledger_state(self) -> None:
-        first = validate_packet(packet(), self.ledger)
-        second = validate_packet(packet(packet_id="TEST-PACKET-002"), self.ledger)
-        third = validate_packet(
-            packet(), record_block(self.ledger, "TEST_INTERFACE", "root-binding")
+        planned = packet(
+            review_status="planned",
+            attack_matrix={"status": "pending", "items": ["missing-root"]},
         )
+        changed = dict(planned, attack_matrix={"status": "pending", "items": ["alias-and-nesting"]})
+        first = validate_packet(planned, self.ledger)
+        second = validate_packet(changed, self.ledger)
+        third = validate_packet(
+            planned, record_block(self.ledger, "TEST_INTERFACE", "root-binding")
+        )
+        self.assertNotEqual(first["packet_sha256"], second["packet_sha256"])
         self.assertNotEqual(first["receipt_id"], second["receipt_id"])
         self.assertNotEqual(first["receipt_id"], third["receipt_id"])
         self.assertNotEqual(first["ledger_sha256"], third["ledger_sha256"])
@@ -718,8 +726,13 @@ class CommandLineTests(GuardTestCase):
             ledger_path = root / "ledger.json"
             ledger_path.write_text(json.dumps(ledger()), encoding="utf-8")
             packet_path = root / "packet.json"
-            packet_path.write_text('{"packet_id":"A","packet_id":"B"}', encoding="utf-8")
+            packet_json = json.dumps(packet())
+            packet_path.write_text(
+                packet_json.replace('"packet_id":', '"packet_id": "duplicate", "packet_id":', 1),
+                encoding="utf-8",
+            )
             result = self.run_guard("--ledger", str(ledger_path), "--packet", str(packet_path))
+            self.assertNotEqual(result.returncode, 0)
             self.assertIn("ANTI_LOOP_GUARD_ERROR E_DUPLICATE_KEY", result.stdout)
 
             compact = json.dumps(ledger(), separators=(",", ":"))
@@ -730,6 +743,7 @@ class CommandLineTests(GuardTestCase):
             result = self.run_guard(
                 "--ledger", str(ledger_path), "--packet", str(EXAMPLE_PACKET_PATH)
             )
+            self.assertNotEqual(result.returncode, 0)
             self.assertIn("ANTI_LOOP_GUARD_ERROR E_DUPLICATE_KEY", result.stdout)
 
     def test_malformed_json_and_missing_files_are_typed(self) -> None:
@@ -740,6 +754,7 @@ class CommandLineTests(GuardTestCase):
             result = self.run_guard(
                 "--ledger", str(ledger_path), "--packet", str(EXAMPLE_PACKET_PATH)
             )
+            self.assertNotEqual(result.returncode, 0)
             self.assertIn("ANTI_LOOP_GUARD_ERROR E_MALFORMED_LEDGER", result.stdout)
 
             ledger_path.write_text(
@@ -751,11 +766,13 @@ class CommandLineTests(GuardTestCase):
             result = self.run_guard(
                 "--ledger", str(ledger_path), "--packet", str(EXAMPLE_PACKET_PATH)
             )
+            self.assertNotEqual(result.returncode, 0)
             self.assertIn("ANTI_LOOP_GUARD_ERROR E_MALFORMED_LEDGER", result.stdout)
 
             result = self.run_guard(
                 "--ledger", str(root / "absent.json"), "--packet", str(EXAMPLE_PACKET_PATH)
             )
+            self.assertNotEqual(result.returncode, 0)
             self.assertIn("ANTI_LOOP_GUARD_ERROR E_MISSING_LEDGER", result.stdout)
 
     def test_missing_ledger_file_is_typed_in_process(self) -> None:
@@ -763,7 +780,47 @@ class CommandLineTests(GuardTestCase):
             "E_MISSING_LEDGER", lambda: load_ledger(ROOT / ".agent-plus" / "does-not-exist.json")
         )
 
+    def test_validation_rejects_each_legacy_selector(self) -> None:
+        for flag, value in (("--boundary-id", "TEST_INTERFACE"), ("--failure-class", "root-binding")):
+            with self.subTest(flag=flag):
+                result = self.run_guard(
+                    "--ledger", str(LEDGER_PATH), "--packet", str(EXAMPLE_PACKET_PATH), flag, value
+                )
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(
+                    "ANTI_LOOP_GUARD_ERROR E_INVALID_COMMAND use boundary_id and failure_class from the packet",
+                    result.stdout,
+                )
+
     def test_concurrent_duplicate_block_records_count_once(self) -> None:
+        probe = """
+import sys
+from scripts import anti_loop_guard as guard
+
+if sys.argv[1] == "record":
+    load = guard.load_ledger
+
+    def pause_under_lock(path):
+        print("lock held", flush=True)
+        sys.stdin.read(1)
+        return load(path)
+
+    guard.load_ledger = pause_under_lock
+else:
+    flock = guard.fcntl.flock
+
+    def observe_contention(fd, operation):
+        if operation == guard.fcntl.LOCK_EX:
+            try:
+                return flock(fd, operation | guard.fcntl.LOCK_NB)
+            except BlockingIOError:
+                print("lock busy", flush=True)
+        return flock(fd, operation)
+
+    guard.fcntl.flock = observe_contention
+
+raise SystemExit(guard.main(sys.argv[2:]))
+"""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             ledger_path = root / "ledger.json"
@@ -771,26 +828,38 @@ class CommandLineTests(GuardTestCase):
             packet_path = root / "packet.json"
             packet_path.write_text(json.dumps(packet()), encoding="utf-8")
             (root / ".ledger.json.interrupted-write").write_text("not valid json", encoding="utf-8")
-            processes = [
-                subprocess.Popen(
-                    [
-                        sys.executable,
-                        str(GUARD),
-                        "--ledger",
-                        str(ledger_path),
-                        "--packet",
-                        str(packet_path),
-                        "--record-block",
-                        "--require-complete-engineering-review",
-                    ],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
-                for _ in range(2)
-            ]
-            results = [process.communicate(timeout=30) for process in processes]
-            self.assertTrue(all(process.returncode == 0 for process in processes), results)
+            with ExitStack() as children:
+                def start(role: str) -> subprocess.Popen[str]:
+                    child = children.enter_context(subprocess.Popen(
+                        [
+                            sys.executable, "-c", probe, role,
+                            "--ledger", str(ledger_path), "--packet", str(packet_path),
+                            "--record-block", "--require-complete-engineering-review",
+                        ],
+                        cwd=ROOT,
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    ))
+                    children.callback(child.kill)
+                    return child
+
+                def expect_marker(child: subprocess.Popen[str], marker: str) -> None:
+                    readable, _, _ = select.select([child.stdout], [], [], 10)
+                    self.assertTrue(readable, f"Timed out waiting for {marker!r}")
+                    self.assertEqual(child.stdout.readline().strip(), marker)
+
+                first = start("record")
+                expect_marker(first, "lock held")
+                second = start("replay")
+                expect_marker(second, "lock busy")
+                first_output, first_error = first.communicate(input="x", timeout=10)
+                second_output, second_error = second.communicate(timeout=10)
+                self.assertEqual(first.returncode, 0, first_output + first_error)
+                self.assertEqual(second.returncode, 0, second_output + second_error)
+                self.assertEqual(json.loads(first_output)["status"], "BLOCK_RECORDED")
+                self.assertEqual(json.loads(second_output)["status"], "BLOCK_ALREADY_RECORDED")
             state = load_ledger(ledger_path)["boundaries"]["TEST_INTERFACE"]["failure_classes"][
                 "root-binding"
             ]

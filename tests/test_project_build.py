@@ -59,6 +59,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         if ok:
             return json.loads(result.stdout)
+        return result
 
     def plan(self, name="example", *, ok=True, cwd=None):
         return self.cmd(self.build, "plan", name, data=json.dumps(self.brief), ok=ok, cwd=cwd)
@@ -100,9 +101,12 @@ class BuildTest(unittest.TestCase):
 
     def test_pack_respects_boundaries(self):
         basic = {"kind": "batch", "goal": "Compare", "check": "Match"}
+        different_check = dict(basic, check="Other")
+        with_context = dict(different_check, context=["excerpt"])
+        with_input = dict(with_context, inputs=["fixture"])
         self.brief["tasks"] = {
-            "base": basic, "diff": dict(basic, check="Other"), "context": dict(basic, context=["excerpt"]),
-            "input": dict(basic, inputs=["fixture"]), "write": dict(basic, writes=["file"]),
+            "base": basic, "diff": different_check, "context": with_context,
+            "input": with_input, "write": dict(with_input, writes=["file"]),
             "a": dict(basic, kind="challenge"), "b": dict(basic, kind="challenge"),
             "c": dict(basic, kind="build"), "d": dict(basic, kind="build"),
             "e": dict(basic, needs=["base"]), "f": dict(basic, needs=["base"]),
@@ -111,13 +115,16 @@ class BuildTest(unittest.TestCase):
         def take():
             return self.cmd(self.build, "next", "example", "--pack", "--limit", "12")["assignments"]
         groups = take()
-        self.assertEqual(len(groups), 9)
+        self.assertEqual(
+            [[claim["id"] for claim in group["claims"]] for group in groups],
+            [[name] for name in ("base", "diff", "context", "input", "write", "a", "b", "c", "d")],
+        )
         base = groups[0]["claims"][0]
         self.cmd(self.queue, "finish", "example", "base", base["ticket"], "checked")
         self.assertEqual(len(take()), 2)
 
-    def test_controller_uses_one_process(self):
-        # A child launch raises before it can change the queue.
+    def test_paired_controller_skips_subprocess_launch(self):
+        # The audit hook catches subprocess.Popen, which the legacy fallback uses.
         probe = """
 import runpy, sys
 def guard(event, args):
@@ -139,8 +146,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     def test_compiled_plan_still_obeys_queue_limit(self):
         self.brief["action"] = "a" * 1950
         self.brief["tasks"] = {f"k{i}": {"goal": "x", "check": "y" * 300} for i in range(498)}
-        self.plan("oversized", ok=False)
-        self.cmd(self.build, "resume", "oversized", ok=False)
+        result = self.plan("oversized", ok=False)
+        self.assertIn("split plans larger than 1 MiB", result.stderr)
+        result = self.cmd(self.build, "resume", "oversized", ok=False)
+        self.assertIn("unknown plan in this directory", result.stderr)
 
     def test_competing_controllers_reserve_each_task_once(self):
         self.plan()
@@ -383,7 +392,11 @@ print(json.dumps({"args": sys.argv[1:]}))
         self.assertEqual(self.cmd(self.build, "resume", "example")["ready"], ["integrate"])
 
     def test_invalid_brief_does_not_create_plan(self):
-        self.cmd(self.build, "plan", "bad", data='{"tasks":{},"tasks":{}}', ok=False)
+        duplicate = json.dumps(self.brief).replace(
+            '"action":', '"action": "Coach compares two catchers", "action":', 1,
+        )
+        result = self.cmd(self.build, "plan", "bad", data=duplicate, ok=False)
+        self.assertIn("duplicate brief key", result.stderr)
         for name in ("integrate", "verify", "../bad"):
             self.brief["tasks"][name] = {"goal": "Invalid name", "check": "Check name"}
             self.plan(ok=False)

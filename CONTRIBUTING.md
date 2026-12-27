@@ -8,7 +8,8 @@ Agent+ accepts improvements that make AI-assisted baseball research easier to in
 2. Mark illustrative material as `Example`, `Template`, or `Placeholder`.
 3. Do not convert model fit into a future-prediction, decision-value, or real-world-impact claim.
 4. Preserve the distinction between custom Agent+ skills and integrated external tools.
-5. Check every internal Markdown link and every stated command.
+5. Check every internal Markdown link, including its section anchor if present.
+6. Check every stated command.
 
 ## Change standard
 

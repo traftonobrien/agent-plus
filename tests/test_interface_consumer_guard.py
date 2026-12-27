@@ -4,6 +4,8 @@ import importlib.util
 import tempfile
 import json
 import hashlib
+import shlex
+import sys
 import unittest
 from pathlib import Path
 from typing import Any
@@ -74,6 +76,24 @@ class InterfaceConsumerGuardTests(unittest.TestCase):
             root = Path(directory)
             guard.validate_receipt(_write_fixture(root), root=root)
 
+    def test_recorded_smoke_rejects_changed_consumer(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = _write_fixture(root)
+            command = [sys.executable, "tests/test_shape.py"]
+            raw["real_shape_smoke"]["command"] = shlex.join(command)
+            guard.record_smoke(raw, root, command)
+            guard.validate_receipt(raw, root=root)
+
+            (root / "src/runtime.py").write_text(
+                "from interface import changed_shape\nchanged_shape()\n"
+            )
+            with self.assertRaisesRegex(guard.InterfaceConsumerGuardBlocked, "input identity"):
+                guard.validate_receipt(raw, root=root)
+
+            guard.record_smoke(raw, root, command)
+            guard.validate_receipt(raw, root=root)
+
     def test_multiple_tokens_read_each_file_once_per_search(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -114,6 +134,62 @@ class InterfaceConsumerGuardTests(unittest.TestCase):
                 guard.InterfaceConsumerGuardBlocked, "undeclared=.*src/runtime.py"
             ):
                 guard.validate_receipt(raw, root=root)
+
+    def test_unreadable_subtree_cannot_silently_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = _write_fixture(root)
+            unreadable = root / "outside-search-roots"
+            unreadable.mkdir()
+            (unreadable / "consumer.py").write_text("changed_shape()\n")
+            scandir = guard.os.scandir
+
+            def deny_one_directory(path: str) -> Any:
+                if Path(path) == unreadable:
+                    raise PermissionError(13, "Permission denied", path)
+                return scandir(path)
+
+            with patch.object(guard.os, "scandir", side_effect=deny_one_directory):
+                with self.assertRaisesRegex(
+                    guard.InterfaceConsumerGuardBlocked, "cannot search directory"
+                ):
+                    guard.validate_receipt(raw, root=root)
+
+    def test_extensionless_launcher_consumer_and_definition(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = _write_fixture(root)
+            raw["real_shape_smoke"] = {
+                "required": False,
+                "status": "NOT_REQUIRED",
+                "command": "not-required",
+                "evidence": "not-required",
+            }
+            launcher = root / "run-shape"
+            launcher.write_text("#!/usr/bin/env python3\nfrom interface import changed_shape\n")
+            launcher.chmod(0o755)
+            (root / "cache-file").write_bytes(b"\xffchanged_shape")
+            with self.assertRaisesRegex(
+                guard.InterfaceConsumerGuardBlocked, "undeclared=.*run-shape"
+            ):
+                guard.validate_receipt(raw, root=root)
+
+            launcher.chmod(0o644)
+            interface = raw["interfaces"][0]
+            interface["consumers"].insert(0, {
+                "path": "run-shape",
+                "kind": "launcher",
+                "disposition": "updated",
+                "acceptance_checks": ["pytest tests/test_shape.py"],
+            })
+            guard.validate_receipt(raw, root=root)
+
+            (root / "src/interface.py").unlink()
+            definition = root / "src/interface"
+            definition.write_text("#!/usr/bin/env python3\ndef changed_shape(): pass\n")
+            definition.chmod(0o644)
+            interface["definition_path"] = "src/interface"
+            guard.validate_receipt(raw, root=root)
 
     def test_declared_but_unobserved_consumer_blocks(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

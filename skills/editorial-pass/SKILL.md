@@ -53,10 +53,11 @@ prefer plain, specific language without inventing personality, anecdotes, facts,
 
 ### Validate
 
-For consequential or file-based edits, run the preservation checker:
+For consequential or file-based edits, use the preservation checker from the Agent+ distribution
+checkout. From a consumer project, replace `/path/to/agent-plus` with that checkout's path:
 
 ```sh
-python3 scripts/editorial_preservation_check.py ORIGINAL REVISED \
+python3 "/path/to/agent-plus/scripts/editorial_preservation_check.py" ORIGINAL REVISED \
   --protect "required proper name" --format json
 ```
 

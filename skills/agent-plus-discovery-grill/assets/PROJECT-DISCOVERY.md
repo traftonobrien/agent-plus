@@ -65,8 +65,8 @@ Use exactly one bounded handoff when the exit state is `NEEDS_EVIDENCE` or
 
 ## Exit
 
-- **State:** `DISCOVERY_ACTIVE`
-- **Owner confirmation:** `AWAITING`
+Record `status` and `owner_confirmation` in the front matter above.
+
 - **Why:**
 - **Next artifact or action:**
 - **Restart instruction:** `Use $agent-plus-discovery-grill and resume from .planning/discovery/PROJECT-DISCOVERY.md.`

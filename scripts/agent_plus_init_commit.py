@@ -3,6 +3,7 @@
 import ctypes
 import errno
 import os
+import shlex
 import shutil
 import signal
 import stat
@@ -277,7 +278,7 @@ def main():
         if stage.exists() and os.path.samestat(stage.lstat(), original_stage):
             shutil.rmtree(stage)
     print(f"Initialized Agent+ {profile} profile at {target}")
-    print(f'Next: cd "{target}" && scripts/agent-plus-doctor.sh --target .')
+    print(f"Next: cd {shlex.quote(str(target))} && scripts/agent-plus-doctor.sh --target .")
     print("Then: classify the requested work through AGENTS.md. Ordinary work starts directly; new research uses discovery or a contract as applicable.")
     return 0
 

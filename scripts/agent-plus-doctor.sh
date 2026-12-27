@@ -253,7 +253,7 @@ if [ "${AGENT_PLUS_DOCTOR_FALLBACK-}" != '1' ] && [ -f "$DOCTOR_ROOT_DIR/scripts
 fi
 
 usage() {
-  printf '%s\n' 'Usage: scripts/agent-plus-doctor.sh --target DIRECTORY'
+  printf '%s\n' 'Usage: scripts/agent-plus-doctor.sh --target DIRECTORY [--readiness]'
   exit 2
 }
 
@@ -261,7 +261,7 @@ TARGET_DIR=''
 READINESS=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --target) TARGET_DIR=${2-}; shift 2 ;;
+    --target) [ "$#" -ge 2 ] || usage; TARGET_DIR=$2; shift 2 ;;
     --readiness) READINESS=true; shift ;;
     *) usage ;;
   esac
@@ -269,7 +269,7 @@ done
 
 [ -n "$TARGET_DIR" ] || usage
 [ -d "$TARGET_DIR" ] || { printf 'Target directory does not exist: %s\n' "$TARGET_DIR" >&2; exit 1; }
-TARGET_DIR=$(cd "$TARGET_DIR" && pwd)
+TARGET_DIR=$(CDPATH= cd -- "$TARGET_DIR" && pwd)
 
 # Legacy-adopted projects intentionally do not need initializer-only examples.
 # Keep this route strict: the declaration, manifest, managed regular files, and
@@ -354,10 +354,61 @@ import json
 import os
 import re
 from pathlib import Path
+from string import punctuation
 
 root = Path(os.environ["TARGET_DIR"])
 managed = json.loads((root / ".agent-plus/install-manifest.json").read_text())["managed_files"]
 sensitive = re.compile(r"/[U]sers/|/[L]ibrary/Application Support/|sk-[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}")
+opening_link = re.compile(r"\]\(\s*")
+# Title text may span lines. Consume escaped delimiters as a single unit.
+title = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))"""
+closing_link = re.compile(rf"(?:\s+{title})?\s*\)", re.DOTALL)
+# A backslash before ASCII punctuation makes one literal character.
+path_token = re.compile(rf"\\[{re.escape(punctuation)}]|.")
+
+
+def inline_destinations(text):
+    # An unfinished title cannot consume links in another paragraph.
+    for paragraph in re.split(r"\n[ \t]*\n", text):
+        yield from paragraph_destinations(paragraph)
+
+
+def paragraph_destinations(text):
+    next_link = 0
+    for opening in opening_link.finditer(text):
+        if opening.start() < next_link:
+            continue
+        end = opening.end()
+        angled = text.startswith("<", end)
+        if angled:
+            end += 1
+        depth = 0
+        destination = []
+        while token := path_token.match(text, end):
+            literal = token[0]
+            if literal in "<>\r" or (not angled and literal.isspace()):
+                break
+            if not angled:
+                if literal == "(":
+                    depth += 1
+                elif literal == ")":
+                    if depth == 0:
+                        break
+                    depth -= 1
+            destination.append(literal[-1])
+            end = token.end()
+        if angled:
+            if not text.startswith(">", end):
+                continue
+            end += 1
+        elif depth or not destination:
+            continue
+        closing = closing_link.match(text, end)
+        if closing:
+            next_link = closing.end()
+            yield "".join(destination)
+
+
 for relative in sorted(managed):
     path = root / relative
     try:
@@ -367,12 +418,12 @@ for relative in sorted(managed):
     if sensitive.search(content):
         raise SystemExit(f"Safety scan failed in {relative}: [REDACTED]")
     if path.suffix == ".md":
-        for raw in re.findall(r'\]\(([^)]+)\)', content):
-            target = raw.split('#', 1)[0].strip('<>')
+        for destination in inline_destinations(content):
+            target = destination.split('#', 1)[0]
             if target and '://' not in target and not target.startswith('mailto:'):
                 if not (path.parent / target).exists():
                     raise SystemExit(f"Broken local link in {relative}: [REDACTED]")
-print("Internal Markdown links: PASS")
+print("Internal Markdown link paths: PASS")
 PY
 
 if [ "$READINESS" = true ]; then

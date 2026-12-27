@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,6 +79,8 @@ class ReleaseCandidateVerifierTests(unittest.TestCase):
         self.assertNotEqual(root, self.root)
         self.assertNotIn("GIT_DIR", env)
         self.assertFalse((root / ".git/objects/info/alternates").exists())
+        if "executable.sh" in self.paths:
+            self.assertEqual((root / "executable.sh").stat().st_mode & 0o111, 0o111)
         self.assertEqual((root / "VERSION").read_text(), "0.4.0\n")
         MODULE._run(
             ("sh", "scripts/validate-public-package.sh"),
@@ -363,19 +365,23 @@ class ReleaseCandidateVerifierTests(unittest.TestCase):
         validator.assert_not_called()
 
     def test_missing_base_object_is_typed_and_does_not_fetch(self) -> None:
-        original = MODULE._source_git
+        original = MODULE._run
+        checked = False
 
-        def missing(root: Path, args: tuple[str, ...], **kwargs: object) -> bytes:
-            if args[0] == "cat-file":
-                self.assertEqual(MODULE._environment()["GIT_NO_LAZY_FETCH"], "1")
+        def missing(command: tuple[str, ...], root: Path, **kwargs: Any) -> bytes:
+            nonlocal checked
+            if "cat-file" in command:
+                self.assertEqual(kwargs["env"]["GIT_NO_LAZY_FETCH"], "1")
+                checked = True
                 return b"missing missing\n"
-            return cast(bytes, original(root, args, **kwargs))
+            return cast(bytes, original(command, root, **kwargs))
 
         with (
-            mock.patch.object(MODULE, "_source_git", side_effect=missing),
+            mock.patch.object(MODULE, "_run", side_effect=missing),
             self.assertRaisesRegex(MODULE.CandidateError, "E_BASE_OBJECT"),
         ):
             self.verify()
+        self.assertTrue(checked)
 
     def test_replacement_refs_do_not_replace_base_bytes(self) -> None:
         self.write("replacement.txt", "replacement\n")
@@ -438,6 +444,9 @@ class ReleaseCandidateVerifierTests(unittest.TestCase):
             mock.patch.object(MODULE, "_run", return_value=b"") as run,
         ):
             MODULE._validate_candidate(self.root, env)
+        self.assertEqual(len(run.call_args_list), 3)
+        self.assertIn("--strict", run.call_args_list[0].args[0])
+        self.assertEqual(run.call_args_list[2].args, (("sh", "scripts/validate-public-package.sh"), self.root))
         self.assertIn("mypy==2.3.1", run.call_args_list[0].args[0])
         self.assertIn("ruff==0.16.5", run.call_args_list[1].args[0])
         self.assertTrue(all(call.kwargs["env"] is env for call in run.call_args_list))

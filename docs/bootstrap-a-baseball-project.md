@@ -42,15 +42,22 @@ and report exceptions.” For an audit, ask which named projects are current. An
 covers compatible routine steps for the chosen targets. The procedure resolves the reviewed
 release to its exact official tag and commit before changes.
 
-For shared use across Codex projects, copy the existing skill from the clean reviewed checkout
-after publication. Set the destination to the global skills directory for the active profile.
-Inspect any existing skill copy for local edits or links before replacing its files.
+Run the install block from a clean published checkout. Use the skills folder for your active profile.
+
+- **First install.** Use the block below when the destination is absent.
+- **Existing install.** Inspect the destination and its contents for links and local edits. Stop and reconcile either before continuing. Compare with `diff -r ./skills/agent-plus-sync "$HOME/.codex/skills/agent-plus-sync"`. If they match, the installation is current.
+- **Upgrade.** With no installer running, move the reviewed previous folder to a new backup location outside the skills directory. Confirm the backup is intact and the destination is absent. Run the install block. If copying or comparison fails, set the incomplete copy aside and restore the saved folder.
 
 ```sh
-shared_skills="$HOME/.codex/skills"
-mkdir -p "$shared_skills"
-cp -R ./skills/agent-plus-sync "$shared_skills/"
-diff -r ./skills/agent-plus-sync "$shared_skills/agent-plus-sync"
+(
+  set -e
+  shared_skills="$HOME/.codex/skills"
+  mkdir -p "$shared_skills"
+  destination="$shared_skills/agent-plus-sync"
+  mkdir "$destination"
+  cp -R ./skills/agent-plus-sync/. "$destination/"
+  diff -r ./skills/agent-plus-sync "$destination"
+)
 ```
 
 Use a supplied project root directly. Registry roots must be absolute after home expansion.

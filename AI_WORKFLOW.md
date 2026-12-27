@@ -105,7 +105,7 @@ artifact identities. Every stage reads the live repository authority named by re
 
 Run `scripts/active_chain_guard.py --capsule .agent-plus/active-chain.json --mode continue` before
 each next stage. Run it with `--mode closeout` before ending the chain. The guard accepts honest
-`PASS`, `NULL`, and `BLOCK` closeouts and rejects early success, stale or unsafe authority paths,
+`PASS`, `NULL`, and `BLOCK` closeouts and rejects early success, missing or unsafe authority paths,
 out-of-order stages, missing durable evidence, and a third local repair after two failures.
 
 The capsule contains no copied scientific values, schemas, thresholds, hashes or artifact identities. Authority references stay repository-relative.
@@ -197,6 +197,10 @@ at most three workers, and a default four-hour window. Checkpoint at completed t
 within 30 minutes for attended orchestration. It forbids live, scientific, and promotion work, queue
 refill, and continuation after BLOCK. Unattended processes follow the stricter zero-poll rule below.
 
+After 10 completed bounded chains or 14 days, check whether a routing decision needs a model comparison.
+Check sooner after a model, rate or plan change, two routing `BLOCK`s, average context above 40K or reviewer correction above 20%.
+Start a prospective comparison only when there is a specific decision to make and the project permits it. Do not collect global session history.
+
 ## Unattended execution
 
 Use unattended execution only when one bounded process can own the complete run and write durable
@@ -212,11 +216,6 @@ authorization and returns `BLOCK`. Do not fall back, relaunch, or retry. Resume 
 repair, any required fresh review, and new explicit authorization. Process-written evidence does
 not grant promotion authority or replace independent verification.
 
-Use the project-specific model-review procedure after 10 completed bounded chains or 14 days.
-This is prospective workflow comparison, not automatic collection of global session history. Repeat sooner after a model,
-rate, or plan change; two routing `BLOCK`s; average context above 40K; or reviewer correction above
-20%. This review cadence is a maintenance control, not a performance claim.
-
 ## Task packet
 
 Each formal task identifies the decision, uncertainty, allowed inputs, permitted actions, time and context budget, attempt limit, stop condition, acceptance check, and handoff owner. Use [the essential task template](.planning/templates/ESSENTIAL-TASK.md).
@@ -231,6 +230,10 @@ Each formal task identifies the decision, uncertainty, allowed inputs, permitted
 No model self-certifies. No model silently changes its tier or falls back to another model.
 
 ## Engineering closure and review
+
+For a bug fix, reproduce the failure first. Start with a valid case, change one condition and check the specific result. Confirm the same test passes after the fix. If reproduction is impractical, name the gap. For a test-only repair, show which broken behavior the test catches.
+
+Before removing a wrapper, fallback or duplicate, trace configuration, launchers, dynamic calls, installed copies and older supported versions. Ask an independent reviewer to look for reasons to keep it during required review. Keep explanations of constraints and remove comments that just repeat the code.
 
 Each finding identifies the applicable requirement, affected code, supporting evidence and consequence.
 Distinguish demonstrated defects, unresolved risks and optional improvements. Use a reproducing case
@@ -350,7 +353,7 @@ python3 scripts/anti_loop_guard.py --ledger .agent-plus/engineering-boundaries.j
 
 ## Context and memory
 
-Start with `scripts/ai-context.sh`. Read the exact planning artifact named by `.claude-memory.md`.
+Follow the startup instructions in `AGENTS.md` once. Use the artifact named by `.claude-memory.md`.
 Do not load private transcripts or broad history by default. Live policy, contracts, code, and
 deterministic evidence outrank hot memory, planning state, the Brain, and transcripts. Memory and
 planning state route work; they do not grant authority. Reference live authority files instead of

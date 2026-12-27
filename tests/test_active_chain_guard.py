@@ -65,6 +65,11 @@ class ActiveChainGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_EARLY_CLOSEOUT"):
             MODULE.validate(self.capsule, self.root, "closeout")
 
+    def test_validator_rejects_unknown_mode(self) -> None:
+        self.write(self.value())
+        with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_MODE"):
+            MODULE.validate(self.capsule, self.root, "contine")
+
     def test_pass_closeout_requires_every_stage(self) -> None:
         value = self.value()
         value["status"] = "pass"
@@ -77,6 +82,11 @@ class ActiveChainGuardTests(unittest.TestCase):
             MODULE.validate(self.capsule, self.root, "closeout"),
             "ACTIVE_CHAIN_CLOSEOUT_PASS chain=example-chain",
         )
+        final_stage = value["stages"][-1]  # type: ignore[index]
+        final_stage.update(status="pending", evidence="")
+        self.write(value)
+        with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_PASS_INCOMPLETE"):
+            MODULE.validate(self.capsule, self.root, "closeout")
 
     def test_block_and_null_are_honest_terminal_outcomes(self) -> None:
         for terminal in ("block", "null"):
@@ -140,24 +150,22 @@ class ActiveChainGuardTests(unittest.TestCase):
 
     def test_capsule_must_use_one_project_local_location(self) -> None:
         value = self.value()
-        outside = Path(self.temporary.name).parent / "outside-active-chain.json"
-        outside.write_text(json.dumps(value), encoding="utf-8")
-        try:
+        with tempfile.TemporaryDirectory() as directory:
+            outside = Path(directory) / "outside-active-chain.json"
+            outside.write_text(json.dumps(value), encoding="utf-8")
             with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_CAPSULE_PATH"):
                 MODULE.validate(outside, self.root, "continue")
 
-            alternate = self.root / "alternate-active-chain.json"
-            alternate.write_text(json.dumps(value), encoding="utf-8")
-            with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_CAPSULE_PATH"):
-                MODULE.validate(alternate, self.root, "continue")
+        alternate = self.root / "alternate-active-chain.json"
+        alternate.write_text(json.dumps(value), encoding="utf-8")
+        with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_CAPSULE_PATH"):
+            MODULE.validate(alternate, self.root, "continue")
 
-            link = self.root / ".agent-plus" / "active-chain-example.json"
-            link.symlink_to(self.capsule)
-            self.write(value)
-            with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_CAPSULE_FILE"):
-                MODULE.validate(link, self.root, "continue")
-        finally:
-            outside.unlink(missing_ok=True)
+        link = self.root / ".agent-plus" / "active-chain-example.json"
+        link.symlink_to(self.capsule)
+        self.write(value)
+        with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_CAPSULE_FILE"):
+            MODULE.validate(link, self.root, "continue")
 
     def test_authority_reference_supports_long_repository_path(self) -> None:
         directory = self.root / ("a" * 40) / ("b" * 40)
@@ -170,25 +178,23 @@ class ActiveChainGuardTests(unittest.TestCase):
         self.assertIn("ACTIVE_CHAIN_CONTINUE", MODULE.validate(self.capsule, self.root, "continue"))
 
     def test_authority_symlink_and_parent_escape_fail_closed(self) -> None:
-        outside = Path(self.temporary.name).parent / "outside-active-chain-authority.md"
-        outside.write_text("outside\n", encoding="utf-8")
-        try:
-            direct = self.root / "authority-link.md"
-            direct.symlink_to(self.root / "policy.md")
-            value = self.value()
-            value["authority_refs"] = ["authority-link.md"]
-            self.write(value)
-            with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_PATH"):
-                MODULE.validate(self.capsule, self.root, "continue")
+        direct = self.root / "authority-link.md"
+        direct.symlink_to(self.root / "policy.md")
+        value = self.value()
+        value["authority_refs"] = ["authority-link.md"]
+        self.write(value)
+        with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_PATH"):
+            MODULE.validate(self.capsule, self.root, "continue")
 
+        with tempfile.TemporaryDirectory() as directory:
+            outside = Path(directory) / "outside-active-chain-authority.md"
+            outside.write_text("outside\n", encoding="utf-8")
             parent = self.root / "escaped"
             parent.symlink_to(outside.parent, target_is_directory=True)
             value["authority_refs"] = [f"escaped/{outside.name}"]
             self.write(value)
             with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_PATH"):
                 MODULE.validate(self.capsule, self.root, "continue")
-        finally:
-            outside.unlink(missing_ok=True)
 
     def test_stage_order_and_current_stage_must_agree(self) -> None:
         value = self.value()
@@ -274,7 +280,7 @@ class ActiveChainGuardTests(unittest.TestCase):
         self.assertIn("BLOCK_CHAIN_STATUS", result.stdout)
         self.assertNotIn("Traceback", result.stderr)
 
-    def test_unknown_fields_and_duplicate_keys_fail_closed(self) -> None:
+    def test_unknown_fields_fail_closed(self) -> None:
         value = self.value()
         value["note"] = "not allowed"
         self.write(value)
@@ -285,6 +291,8 @@ class ActiveChainGuardTests(unittest.TestCase):
         self.capsule.write_text("{" + (" " * MODULE.MAX_CAPSULE_BYTES) + "}", encoding="utf-8")
         with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_CAPSULE_SIZE"):
             MODULE.validate(self.capsule, self.root, "continue")
+
+    def test_duplicate_keys_fail_closed(self) -> None:
         text = json.dumps(self.value())
         self.capsule.write_text(text[:-1] + ',"chain_id":"duplicate"}', encoding="utf-8")
         with self.assertRaisesRegex(MODULE.ChainError, "BLOCK_CHAIN_DUPLICATE_KEY"):

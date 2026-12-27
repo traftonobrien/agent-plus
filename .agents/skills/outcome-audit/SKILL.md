@@ -19,7 +19,7 @@ It does not add a service, database, dashboard, scheduler, transcript parser, or
 
 ## Required inputs
 
-- A prospective JSON record with `schema_version: agent-plus/outcome-record/v1`.
+- A JSON array of prospective records, each with `schema_version: agent-plus/outcome-record/v1`.
 - Opaque `ref:` identifiers and `sha256:` content digests.
 - Ordered `maker`, `evaluator`, and `reviewer` events.
 - Separate `work_item` disposition and `scientific` eligibility and status.
@@ -37,8 +37,8 @@ It does not add a service, database, dashboard, scheduler, transcript parser, or
    `event_ref`, `stage`, `status`, `occurred_at`, `evidence_refs`, `failure_code`, and
    `duration_seconds`.
 3. Use a contiguous event prefix in this order: maker, evaluator, reviewer.
-4. End a failed attempt at the first `BLOCK` or `ABSTAIN` event. A `BLOCK` event must carry a
-   causal failure code and at least one opaque evidence reference.
+4. End an attempt at its first `BLOCK` or `ABSTAIN` event. For `BLOCK`, supply a causal failure
+   code and at least one opaque evidence reference. Use `null` for the failure code on `ABSTAIN`.
 5. Complete a passing attempt with all three `PASS` events. The tool derives `attempt_outcome`
    and `terminal_failure`. Do not supply either field.
 6. Use the fixed CLI from the Agent+ repository:
@@ -52,6 +52,38 @@ It does not add a service, database, dashboard, scheduler, transcript parser, or
 The validator rejects unknown keys, duplicate JSON keys, skipped or reordered stages, terminal
 continuation, duplicate references, invalid digests, contradictory scientific status, and missing
 causal authority.
+
+Example `RECORDS.json` with one synthetic attempt:
+
+```json
+[
+  {
+    "schema_version": "agent-plus/outcome-record/v1",
+    "record_ref": "ref:record-example",
+    "work_item_ref": "ref:work-example",
+    "attempt_ref": "ref:attempt-example",
+    "created_at": "2026-08-22T00:00:00Z",
+    "events": [
+      {
+        "event_ref": "ref:event-example",
+        "stage": "maker",
+        "status": "ABSTAIN",
+        "occurred_at": "2026-08-22T00:01:00Z",
+        "evidence_refs": [],
+        "failure_code": null,
+        "duration_seconds": null
+      }
+    ],
+    "work_item": {"disposition": "ABSTAINED"},
+    "scientific": {"eligibility": "ABSTAIN", "status": "ABSTAIN"},
+    "provenance": {
+      "source_refs": ["ref:source-synthetic"],
+      "input_digest": "sha256:c96c6d5be8d08a12e7b5cdc1b207fa6b2430974c86803d8891675e76fd992c20",
+      "contract_digest": "sha256:cc8321d6375c494d043fdd0260f21bc0ec51dacc9f6abb7f909cdcd3041b78bf"
+    }
+  }
+]
+```
 
 ### Report
 
@@ -69,8 +101,10 @@ the report runs:
 python3 skills/outcome-audit/outcome_audit.py report RECORDS.json --bands OWNER_BANDS.json
 ```
 
-Ambiguous history is an explicit abstention. It is not a failed attempt and does not enter a
-denominator.
+A prospective `ABSTAIN` contributes to work-item and attempt counts and carries no terminal
+failure. Failure concentration counts only `BLOCK`. For ambiguous history, use the separate
+`abstain --reason AMBIGUOUS_HISTORY` command. Its result stays outside the prospective record set
+and scorecard denominators.
 
 Failed attempts are first-class evidence. Keep them in the prospective record set after eventual
 success so first-pass quality, retry burden, duration, and causal failure concentration remain

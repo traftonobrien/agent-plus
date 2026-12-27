@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -32,6 +33,14 @@ def git(repo, *args):
 
 
 class GitHubSecurityTests(unittest.TestCase):
+    def security_job(self, workflow):
+        # Match the canonical workflow's indentation without adding a YAML dependency.
+        jobs = re.search(r"(?m)^jobs:\n((?:^  .*\n|\n)+)", workflow)
+        self.assertIsNotNone(jobs, "Missing workflow jobs")
+        job = re.search(r"(?m)^  security:\n((?:^    .*\n|\n)+)", jobs[1])
+        self.assertIsNotNone(job, "Missing jobs.security")
+        return job[1]
+
     def test_installs_github_assets_only_when_requested(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)
@@ -81,25 +90,33 @@ class GitHubSecurityTests(unittest.TestCase):
 
     def test_workflow_and_ruleset_agree_on_required_job_and_trigger_boundaries(self):
         workflow = WORKFLOW.read_text()
+        job = self.security_job(workflow)
         self.assertIn("on:\n  pull_request:\n  merge_group:\n    types: [checks_requested]\n", workflow)
         self.assertIn("permissions:\n  contents: read\n", workflow)
         self.assertNotIn("secrets.", workflow)
-        self.assertIn("github.event.pull_request.base.sha || github.event.merge_group.base_sha", workflow)
-        self.assertIn("CANDIDATE_SHA: ${{ github.sha }}", workflow)
-        self.assertIn("ref: ${{ env.BASE_SHA }}\n          path: trusted", workflow)
-        self.assertIn("ref: ${{ env.CANDIDATE_SHA }}\n          path: candidate\n          fetch-depth: 0", workflow)
-        self.assertEqual(workflow.count("persist-credentials: false"), 2)
+        self.assertIn("github.event.pull_request.base.sha || github.event.merge_group.base_sha", job)
+        self.assertIn("CANDIDATE_SHA: ${{ github.sha }}", job)
+        self.assertIn("ref: ${{ env.BASE_SHA }}\n          path: trusted", job)
+        self.assertIn("ref: ${{ env.CANDIDATE_SHA }}\n          path: candidate\n          fetch-depth: 0", job)
+        self.assertEqual(job.count("persist-credentials: false"), 2)
         ruleset = json.loads((ROOT / "bootstrap/github" / ASSETS[2]).read_text())
         rules = {rule["type"]: rule["parameters"] for rule in ruleset["rules"]}
         context = rules["required_status_checks"]["required_status_checks"][0]["context"]
-        self.assertIn(f"    name: {context}\n", workflow)
+        self.assertEqual(re.findall(r"(?m)^    name: (.+)$", job), [context])
         self.assertEqual(ruleset["enforcement"], "disabled")
         self.assertEqual(ruleset["bypass_actors"], [])
         self.assertTrue(rules["pull_request"]["require_code_owner_review"])
         self.assertTrue(rules["pull_request"]["dismiss_stale_reviews_on_push"])
 
     def test_checks_only_run_from_exact_base_with_clean_environment(self):
-        script = textwrap.dedent(WORKFLOW.read_text().split("        run: |\n", 1)[1])
+        job = self.security_job(WORKFLOW.read_text())
+        step = re.search(
+            r"(?m)^      - name: Run checks from trusted base\n"
+            r"(?:^        .*\n)*?^        run: \|\n((?:^          .*\n|\n)+)",
+            job,
+        )
+        self.assertIsNotNone(step, "Missing trusted base check step in jobs.security")
+        script = textwrap.dedent(step[1])
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)
             candidate = workspace / "candidate"

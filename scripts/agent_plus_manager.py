@@ -857,7 +857,8 @@ def _adoption(fs: TransactionFilesystem) -> dict[str, Any] | None:
         raise ManagerError("Unsupported Agent+ legacy adoption declaration")
     if data.get("schema_version") != ADOPTION_SCHEMA or data.get("mode") != "legacy-adopted":
         raise ManagerError("Invalid Agent+ legacy adoption mode")
-    if data.get("profile") not in ALLOWED_PROFILES:
+    profile = data.get("profile")
+    if type(profile) is not str or profile not in ALLOWED_PROFILES:
         raise ManagerError("Invalid Agent+ legacy adoption profile")
     if data.get("startup_check_path") != STARTUP_CHECK_RELATIVE:
         raise ManagerError("Legacy adoption startup-check path is not the fixed Agent+ seam")
@@ -1164,9 +1165,14 @@ def _validate_journal(value: dict[str, Any]) -> dict[str, Any]:
     if type(value.get("transaction_id")) is not str:
         raise ManagerError("Invalid transaction identifier")
     _safe_parts(value["transaction_id"])
-    if value.get("profile") not in ALLOWED_PROFILES:
+    profile = value.get("profile")
+    if type(profile) is not str or profile not in ALLOWED_PROFILES:
         raise ManagerError("Invalid transaction profile")
-    if value.get("state") not in {"SNAPSHOTTING", "STAGING", "READY", "COMMITTING", "RECOVERY_REQUIRED", "RECOVERING", "COMMITTED", "RECOVERED", "RESTORE_CLEANUP", "ABORTED"}:
+    state = value.get("state")
+    if type(state) is not str or state not in {
+        "SNAPSHOTTING", "STAGING", "READY", "COMMITTING", "RECOVERY_REQUIRED",
+        "RECOVERING", "COMMITTED", "RECOVERED", "RESTORE_CLEANUP", "ABORTED",
+    }:
         raise ManagerError("Invalid transaction state")
     for key in (
         "managed_files",
@@ -1634,7 +1640,7 @@ def upgrade(target: Path) -> None:
             raise ManagerError(f"{exc}; run recover --target to resume") from exc
         _cleanup_workspace(fs, transaction_id)
         fs.remove_journal()
-        print(f"Agent+ upgraded to {_version_from_fs(fs)} at {fs.target_path}")
+        print(f"Agent+ upgraded to {journal['candidate_version']} at {fs.target_path}")
 
 
 def recover(target: Path) -> None:
@@ -1850,7 +1856,7 @@ def doctor(target: Path, *, readiness: bool = False) -> int:
     environment = os.environ.copy()
     environment["AGENT_PLUS_DOCTOR_FALLBACK"] = "1"
     return subprocess.run(
-        [str(fallback), "--target", str(target), *(["--readiness"] if readiness else [])],
+        [str(fallback), "--target", str(fs.target_path), *(["--readiness"] if readiness else [])],
         cwd=_source_root(),
         env=environment,
         check=False,

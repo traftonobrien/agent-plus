@@ -21,6 +21,7 @@ import os
 import re
 import stat
 import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
@@ -158,12 +159,16 @@ def _finite_number(value: Any, *, allow_null: bool = False) -> float | None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise OutcomeAuditError("MEASURED_DURATION")
-    if not math.isfinite(float(value)) or float(value) < 0:
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise OutcomeAuditError("MEASURED_DURATION") from exc
+    if not math.isfinite(number) or number < 0:
         raise OutcomeAuditError("MEASURED_DURATION")
-    return float(value)
+    return number
 
 
-def _timestamp(value: Any) -> str:
+def _timestamp(value: Any) -> tuple[_datetime.datetime, str]:
     text = _string(value, "TIMESTAMP")
     if not text.endswith("Z"):
         raise OutcomeAuditError("TIMESTAMP")
@@ -173,7 +178,10 @@ def _timestamp(value: Any) -> str:
         raise OutcomeAuditError("TIMESTAMP") from exc
     if parsed.tzinfo is None:
         raise OutcomeAuditError("TIMESTAMP")
-    return text
+    # datetime truncates fractional seconds after six digits.
+    extra_fraction = re.search(r"[.,][0-9]{6}([0-9]+)Z$", text)
+    return parsed, extra_fraction[1].rstrip("0") if extra_fraction else ""
+
 
 def _validate_event(event: Any) -> dict[str, Any]:
     event = _exact_mapping(
@@ -184,7 +192,8 @@ def _validate_event(event: Any) -> dict[str, Any]:
     _ref(event["event_ref"])
     _enum(event["stage"], STAGES, "EVENT_STAGE")
     status = _enum(event["status"], EVENT_STATUSES, "EVENT_STATUS")
-    occurred_at = _timestamp(event["occurred_at"])
+    occurred_at = event["occurred_at"]
+    _timestamp(occurred_at)
     refs = _list(event["evidence_refs"], "EVIDENCE_REFS")
     for ref in refs:
         _ref(ref)
@@ -224,7 +233,8 @@ def validate_record(record: Any) -> dict[str, Any]:
     record_ref = _ref(record["record_ref"])
     work_item_ref = _ref(record["work_item_ref"])
     attempt_ref = _ref(record["attempt_ref"])
-    created_at = _timestamp(record["created_at"])
+    created_at = record["created_at"]
+    _timestamp(created_at)
 
     events_raw = _list(record["events"], "EVENTS")
     if not 1 <= len(events_raw) <= len(STAGES):
@@ -235,10 +245,7 @@ def validate_record(record: Any) -> dict[str, Any]:
         raise OutcomeAuditError("EVENT_ORDER")
     if len({event["event_ref"] for event in events}) != len(events):
         raise OutcomeAuditError("DUPLICATE_EVENT_REF")
-    timestamps = [
-        _datetime.datetime.fromisoformat(event["occurred_at"][:-1] + "+00:00")
-        for event in events
-    ]
+    timestamps = [_timestamp(event["occurred_at"]) for event in events]
     if any(left > right for left, right in pairwise(timestamps)):
         raise OutcomeAuditError("EVENT_TIME_ORDER")
 
@@ -325,17 +332,21 @@ def validate_record_set(value: Any) -> list[dict[str, Any]]:
     else:
         raise OutcomeAuditError("RECORD_SET_TYPE")
     records = [validate_record(record) for record in raw_records]
+    _validate_set_identity_and_order(records)
+    return records
+
+
+def _validate_set_identity_and_order(records: Sequence[dict[str, Any]]) -> None:
     record_refs = [entry["record_ref"] for entry in records]
     attempt_refs = [entry["attempt_ref"] for entry in records]
     if len(record_refs) != len(set(record_refs)) or len(attempt_refs) != len(set(attempt_refs)):
         raise OutcomeAuditError("DUPLICATE_RECORD")
-    seen_attempt_times: set[tuple[str, str]] = set()
+    seen_attempt_times: set[tuple[str, tuple[_datetime.datetime, str]]] = set()
     for entry in records:
-        key = (entry["work_item_ref"], entry["record"]["created_at"])
+        key = (entry["work_item_ref"], _timestamp(entry["record"]["created_at"]))
         if key in seen_attempt_times:
             raise OutcomeAuditError("AMBIGUOUS_ATTEMPT_ORDER")
         seen_attempt_times.add(key)
-    return records
 
 
 def abstain_ambiguous_history(reason: str = "AMBIGUOUS_HISTORY") -> dict[str, str]:
@@ -428,14 +439,20 @@ def report(records: Sequence[dict[str, Any]], bands: Mapping[str, Any] | None = 
     entries = list(records)
     if entries and (not isinstance(entries[0], dict) or "attempt_outcome" not in entries[0]):
         entries = validate_record_set(entries)
-    if any(not isinstance(entry, dict) or "attempt_outcome" not in entry for entry in entries):
-        raise OutcomeAuditError("REPORT_INPUT")
+    else:
+        if any(not isinstance(entry, dict) or "attempt_outcome" not in entry for entry in entries):
+            raise OutcomeAuditError("REPORT_INPUT")
+        _validate_set_identity_and_order(entries)
+    return _build_report(entries, bands)
+
+
+def _build_report(entries: Sequence[dict[str, Any]], bands: Mapping[str, Any] | None) -> dict[str, Any]:
     normalized_bands = validate_bands(bands) if bands is not None else None
     by_work: dict[str, list[dict[str, Any]]] = {}
     for entry in entries:
         by_work.setdefault(entry["work_item_ref"], []).append(entry)
     for work_entries in by_work.values():
-        work_entries.sort(key=lambda entry: (entry["record"]["created_at"], entry["attempt_ref"]))
+        work_entries.sort(key=lambda entry: (_timestamp(entry["record"]["created_at"]), entry["attempt_ref"]))
     first_pass_entries = [work_entries[0] for work_entries in by_work.values()]
     first_pass_successes = sum(entry["attempt_outcome"] == "PASS" for entry in first_pass_entries)
     eventual_successes = sum(any(entry["attempt_outcome"] == "PASS" for entry in work_entries) for work_entries in by_work.values())
@@ -471,10 +488,13 @@ def report(records: Sequence[dict[str, Any]], bands: Mapping[str, Any] | None = 
     attempt_count = len(entries)
     duration_summary: dict[str, Any]
     if duration_values:
+        total = sum(duration_values)
+        if not math.isfinite(total):
+            raise OutcomeAuditError("MEASURED_DURATION")
         duration_summary = {
             "measured_attempts": len(duration_values),
-            "total_seconds": sum(duration_values),
-            "mean_seconds": sum(duration_values) / len(duration_values),
+            "total_seconds": total,
+            "mean_seconds": total / len(duration_values),
             "minimum_seconds": duration_values[0],
             "maximum_seconds": duration_values[-1],
         }
@@ -523,10 +543,6 @@ def report(records: Sequence[dict[str, Any]], bands: Mapping[str, Any] | None = 
         ),
         "grades": grades,
     }
-
-
-def _manifest_path(root: Path) -> Path:
-    return root / MANIFEST_RELATIVE
 
 
 def _safe_relative(value: Any) -> str:
@@ -745,6 +761,7 @@ def verify_private_evidence() -> dict[str, Any]:
         if len(source_entries) != source_count or len(binding_entries) != source_count:
             raise OutcomeAuditError("SOURCE_COUNT")
         declared_paths: set[str] = set()
+        checked_sources: list[tuple[dict[str, Any], str]] = []
         expected_prefix = str(EVIDENCE_PREFIX) + "/"
         for raw_source in source_entries:
             source = _exact_mapping(
@@ -763,6 +780,7 @@ def verify_private_evidence() -> dict[str, Any]:
             if relative_path in declared_paths:
                 raise OutcomeAuditError("DUPLICATE_SOURCE_PATH")
             declared_paths.add(relative_path)
+            checked_sources.append((source, relative_path))
         actual_paths = _enumerate_evidence_entries(root)
         if actual_paths != declared_paths:
             if declared_paths - actual_paths:
@@ -770,13 +788,11 @@ def verify_private_evidence() -> dict[str, Any]:
             raise OutcomeAuditError("EXTRA_SOURCE")
         sources: list[dict[str, Any]] = []
         seen_refs: set[str] = set()
-        for source in source_entries:
-            source = _exact_mapping(source, {"source_ref", "relative_path", "content_digest", "item_count"}, "SOURCE_ENTRY_SCHEMA")
+        for source, relative_path in checked_sources:
             source_ref = _ref(source["source_ref"])
             if source_ref in seen_refs:
                 raise OutcomeAuditError("DUPLICATE_SOURCE")
             seen_refs.add(source_ref)
-            relative_path = _safe_relative(source["relative_path"])
             item_count = source["item_count"]
             if isinstance(item_count, bool) or not isinstance(item_count, int) or item_count < 0:
                 raise OutcomeAuditError("SOURCE_COUNT")
@@ -798,18 +814,18 @@ def verify_private_evidence() -> dict[str, Any]:
                     "item_digests": item_digests,
                 }
             )
-        if _source_set_digest(sources) != _digest(manifest["source_set_digest"]):
+        source_set_digest = _digest(manifest["source_set_digest"])
+        if _source_set_digest(sources) != source_set_digest:
             raise OutcomeAuditError("SOURCE_SET_MISMATCH")
 
         bindings: list[dict[str, Any]] = []
-        binding_refs: set[str] = set()
+        binding_digests: dict[str, str] = {}
         by_ref = {source["source_ref"]: source for source in sources}
         for raw_binding in binding_entries:
             binding = _exact_mapping(raw_binding, {"source_ref", "item_refs", "item_digests", "item_count", "binding_digest"}, "BINDING_SCHEMA")
             source_ref = _ref(binding["source_ref"])
-            if source_ref in binding_refs or source_ref not in by_ref:
+            if source_ref in binding_digests or source_ref not in by_ref:
                 raise OutcomeAuditError("DUPLICATE_BINDING")
-            binding_refs.add(source_ref)
             item_refs = [_ref(ref) for ref in _list(binding["item_refs"], "BINDING_SCHEMA")]
             item_digests = [_digest(digest) for digest in _list(binding["item_digests"], "BINDING_SCHEMA")]
             item_count = binding["item_count"]
@@ -821,6 +837,7 @@ def verify_private_evidence() -> dict[str, Any]:
             binding_digest = _digest(binding["binding_digest"])
             if binding_digest != _binding_digest(source_ref, item_refs, item_digests):
                 raise OutcomeAuditError("BINDING_HASH_MISMATCH")
+            binding_digests[source_ref] = binding_digest
             bindings.append(
                 {
                     "source_ref": source_ref,
@@ -830,7 +847,8 @@ def verify_private_evidence() -> dict[str, Any]:
                     "binding_digest": binding_digest,
                 }
             )
-        if binding_refs != seen_refs or _binding_set_digest(bindings) != _digest(manifest["binding_set_digest"]):
+        binding_set_digest = _digest(manifest["binding_set_digest"])
+        if _binding_set_digest(bindings) != binding_set_digest:
             raise OutcomeAuditError("BINDING_SET_MISMATCH")
 
         summaries = [
@@ -838,9 +856,7 @@ def verify_private_evidence() -> dict[str, Any]:
                 "ordinal": ordinal,
                 "content_digest": source["content_digest"],
                 "item_count": source["item_count"],
-                "binding_digest": next(
-                    binding["binding_digest"] for binding in bindings if binding["source_ref"] == source["source_ref"]
-                ),
+                "binding_digest": binding_digests[source["source_ref"]],
             }
             for ordinal, source in enumerate(sorted(sources, key=lambda item: item["source_ref"]), start=1)
         ]
@@ -850,8 +866,8 @@ def verify_private_evidence() -> dict[str, Any]:
             "contract_digest": contract_digest,
             "population_digest": population_digest,
             "source_count": source_count,
-            "source_set_digest": _digest(manifest["source_set_digest"]),
-            "binding_set_digest": _digest(manifest["binding_set_digest"]),
+            "source_set_digest": source_set_digest,
+            "binding_set_digest": binding_set_digest,
             "sources": summaries,
         }
         receipt = dict(unsigned)
@@ -880,20 +896,18 @@ def write_fixed_receipt() -> dict[str, Any]:
         except FileExistsError as exc:
             raise OSError("fixed receipt directory race") from exc
     target = root / RECEIPT_RELATIVE
-    temporary = base / ".receipt.json.tmp"
-    payload = (canonical_json(dict(receipt)) + "\n").encode("utf-8")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(temporary, flags, 0o600)
+    payload = (canonical_json(receipt) + "\n").encode("utf-8")
+    stream = tempfile.NamedTemporaryFile(dir=base, prefix=".receipt.", suffix=".tmp", delete=False)
+    temporary = Path(stream.name)
     try:
-        with os.fdopen(fd, "wb") as stream:
-            fd = -1
+        with stream:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-    finally:
-        if fd >= 0:
-            os.close(fd)
-    os.replace(temporary, target)
+        os.replace(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     return receipt
 
 
@@ -904,6 +918,8 @@ def _read_json_file(path: Path) -> Any:
         raise OutcomeAuditError("MISSING") from exc
     except PermissionError as exc:
         raise OutcomeAuditError("DENIED") from exc
+    except OSError as exc:
+        raise OutcomeAuditError("INPUT_READ") from exc
 
 
 def _print_json(value: Any) -> None:
@@ -924,7 +940,7 @@ def _command_report(path: Path, bands_path: Path | None) -> int:
     try:
         records = validate_record_set(_read_json_file(path))
         bands = None if bands_path is None else _read_json_file(bands_path)
-        _print_json(report(records, bands))
+        _print_json(_build_report(records, bands))
         return 0
     except OutcomeAuditError as exc:
         _print_json({"status": "BLOCK", "error_code": exc.code})

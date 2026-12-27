@@ -4,7 +4,7 @@ Updated: 2026-12-21
 
 ## Engineering release
 
-Agent+ v0.6.1 adds independent security review for software changes to all three profiles. See the [review protocol](../bootstrap/base/.agent-plus/SECURITY.md). Use the published tag for upgrades. Follow each project’s local controls.
+Use the [latest published release](https://github.com/traftonobrien/agent-plus/releases/latest) for installation. All three profiles include independent software security review. See the [review protocol](../bootstrap/base/.agent-plus/SECURITY.md). Use the published tag for upgrades. Follow each project’s local controls.
 
 ## Public research phase
 

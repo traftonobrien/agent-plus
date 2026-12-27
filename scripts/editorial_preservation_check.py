@@ -11,10 +11,31 @@ from pathlib import Path
 
 SCHEMA_VERSION = "agent-plus-editorial-preservation/v1"
 
+# Preserve the whole written value. Calendar validation or conversion to an
+# equivalent instant would lose differences in precision, offset and spelling.
+DATE = r"\d{4}(?:-?[Ww]\d{2}(?:-?\d)?|-?\d{3,4}|-\d{2}(?:-\d{2})?)"
+CLOCK = r"\d{2}(?::?\d{2}){0,2}(?:[.,]\d+)?"
+ZONE = rf"(?:[Zz]|[+−-]{CLOCK})"
+MERIDIEM = r"[ \t\u00a0\u202f]*(?:[AaPp][Mm]|[AaPp]\.[Mm]\.)"
+TIME = r"\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?"
+TIME_LITERAL = rf"(?:{TIME}|{CLOCK})(?:{MERIDIEM}|{ZONE})?"
+TIMESTAMP = rf"{DATE}(?:[Tt ]{TIME_LITERAL})?"
+STANDALONE_TIME = rf"{TIME}(?:{MERIDIEM}|{ZONE})?"
+
+PREFIX = r"(?:[$£€][+−-]?|[+−-]?[$£€]?)"
+# A trailing point is punctuation unless it introduces an exponent.
+EXPONENT = r"[Ee][+−-]?\d+"
+MANTISSA = rf"(?:\d+(?:,\d+)*(?:\.(?:\d+|(?={EXPONENT})))?|\.\d+)"
+UNIT = r"[A-Za-zµμ°]*%?"
+NUMBER = rf"{PREFIX}{MANTISSA}(?:{EXPONENT})?{UNIT}"
+NUMERIC_PATTERN = re.compile(
+    rf"(?<![\w.])(?<!\d,)(?:{TIMESTAMP}|{STANDALONE_TIME}|{NUMBER})(?![\w%°]|[.,]\d)"
+)
+
 TOKEN_PATTERNS = (
     re.compile(r"https?://[^\s)>\]}]+"),
     re.compile(r"`[^`\n]+`"),
-    re.compile(r"(?<![\w.])(?:[$£€])?\d[\d,]*(?:\.\d+)?(?:%|[A-Za-z]+)?(?![\w.])"),
+    NUMERIC_PATTERN,
     re.compile(r"\[[^\]\n]+\]\(https?://[^)\n]+\)"),
     re.compile(r'"[^"\n]+"'),
     re.compile(r"“[^”\n]+”"),
@@ -45,11 +66,17 @@ def extract_tokens(text: str, protected: Iterable[str]) -> list[str]:
 
 def build_receipt(source: str, revised: str, protected: Iterable[str]) -> dict[str, object]:
     tokens = extract_tokens(source, protected)
+    numeric_source = set(NUMERIC_PATTERN.findall(source))
+    numeric_revised = set(NUMERIC_PATTERN.findall(revised))
     missing = []
     # Revisions often preserve source order. Start at the previous match,
     # then check earlier starts, including any that overlap the cursor.
     cursor = 0
     for token in tokens:
+        if token in numeric_source:
+            if token not in numeric_revised:
+                missing.append(token)
+            continue
         position = revised.find(token, cursor)
         if position < 0 and cursor:
             position = revised.find(token, 0, cursor + len(token) - 1)

@@ -162,6 +162,13 @@ def _read_text(path: Path) -> str:
         ) from exc
 
 
+def _contains_any(path: Path, tokens: tuple[str, ...]) -> bool:
+    if not tokens:
+        return False
+    text = _read_text(path)
+    return any(token in text for token in tokens)
+
+
 def _discover(
     root: Path, search_roots: tuple[Path, ...], tokens: tuple[str, ...]
 ) -> set[str]:
@@ -180,7 +187,7 @@ def _discover(
                 continue
             relative = path.relative_to(root).as_posix()
             _safe_file(root, relative)
-            if any(token in _read_text(path) for token in tokens):
+            if _contains_any(path, tokens):
                 discovered.add(relative)
         for name in dirs:
             if (Path(directory) / name).is_symlink():
@@ -324,7 +331,7 @@ def validate_receipt(raw: object, *, root: Path) -> None:
         tokens = _ordered_strings(
             interface["search_tokens"], where=f"interfaces[{index}].search_tokens"
         )
-        if not any(token in _read_text(definition_absolute) for token in tokens):
+        if not _contains_any(definition_absolute, tokens):
             raise InterfaceConsumerGuardBlocked(
                 f"definition {definition} contains none of the declared search tokens"
             )

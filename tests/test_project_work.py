@@ -1,6 +1,7 @@
 import json
 import os
 import runpy
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -666,6 +667,46 @@ class ProjectWorkTests(unittest.TestCase):
         self.ok("release", "competing", "write", job["ticket"])
         shared.write_text("changed")
         self.assertEqual(self.ok("guide", "new")["lessons"], [])
+
+    def test_guide_rechecks_legacy_lesson_after_incomplete_or_stale_history(self):
+        shared = self.root / "shared"
+        shared.write_text("original")
+        self.plan_build("new", build_plan({"read": task(inputs=["shared"])}))
+        prefix = "Action\nScope\n"
+        graph = build_plan({"make": task(goal=prefix + "Make", inputs=["shared"])})
+        graph["integrate"]["goal"] = prefix + "Combine the work and resolve interfaces"
+        graph["verify"]["goal"] = prefix + "Check the result. Record evidence, limits and any reusable lesson"
+        self.plan_build("old", graph)
+        for stage in graph:
+            job = self.claim("old", stage)
+            self.ok("finish", "old", stage, job["ticket"], "Reuse: inspect shared")
+
+        # Reproduce the stored shape before explicit build tags.
+        db = sqlite3.connect(self.home / ".local/state/agent-plus/work.sqlite")
+        self.addCleanup(db.close)
+        spec, raw = db.execute("SELECT spec,records FROM plans WHERE name='old'").fetchone()
+        plan, records = json.loads(spec), json.loads(raw)
+        del plan["integrate"]["_build"]
+
+        def lessons(saved):
+            with db:
+                db.execute("UPDATE plans SET spec=?,records=? WHERE name='old'",
+                           (json.dumps(plan), json.dumps(saved)))
+            return self.ok("guide", "new")["lessons"]
+
+        expected = [{"source": "old", "candidate": "inspect shared"}]
+        self.assertEqual(lessons(records), expected)
+        self.assertEqual(lessons({**records, "make": {"parents": None}}), [])
+        self.assertEqual(lessons({k: v for k, v in records.items() if k != "integrate"}), [])
+        self.assertEqual(lessons({**records, "verify": {**records["verify"], "parents": {}}}), [])
+        shared.unlink()
+        shared.symlink_to("missing")
+        self.assertEqual(lessons(records), [])
+        shared.unlink()
+        shared.write_text("original")
+        self.assertEqual(lessons(records), expected)
+        plan["integrate"]["needs"] = []
+        self.assertEqual(lessons(records), [])
 
     def test_build_metrics_track_only_committed_queue_actions_and_reported_marks(self):
         self.plan("ordinary", {"one": task()})

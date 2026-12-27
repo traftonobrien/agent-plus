@@ -105,6 +105,18 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(len(scan.scan(self.app)), 2)
 
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "optional Pillow")
+    def test_visual_comparison_across_tiles(self):
+        from PIL import Image
+        a, b = self.app / "a.png", self.app / "b.png"
+        image = Image.new("RGBA", (1025, 1025))
+        image.save(a)
+        image.putpixel((511, 511), (1, 0, 0, 0))
+        image.putpixel((512, 512), (0, 0, 0, 1))
+        image.putpixel((1024, 1024), (0, 2, 3, 0))
+        image.save(b)
+        self.assertIn("pixels=3 bounds=(511, 511, 1025, 1025)", self.cli("--compare", a, b, code=1))
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "optional Pillow")
     def test_visual_comparison(self):
         from PIL import Image
         a, b = self.app / "a.png", self.app / "b.png"

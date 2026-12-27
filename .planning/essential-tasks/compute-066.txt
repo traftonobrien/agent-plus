@@ -1,0 +1,9 @@
+.agent-plus/release-candidate.json
+.planning/essential-tasks/compute-066.txt
+AI_WORKFLOW.md
+VERSION
+bootstrap/base/AI_WORKFLOW.md
+scripts/agent_plus_ui.py
+scripts/project-work
+tests/test_project_work.py
+tests/test_ui.py

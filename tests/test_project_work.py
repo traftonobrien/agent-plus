@@ -51,6 +51,56 @@ class ProjectWorkTests(unittest.TestCase):
         self.assertTrue(result.stderr.strip())
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_repeat_notice_never_replaces_an_input_check(self):
+        path = self.root / "excerpt"
+        path.write_text("ok")
+        self.plan_build("demo", build_plan({"work": task(context=["excerpt"])}))
+        self.env["CODEX_THREAD_ID"] = "private-session"
+        first = self.run_cli("guide", "demo")
+        second = self.run_cli("guide", "demo")
+        self.assertEqual(first.stderr, "")
+        self.assertIn("Repeated", second.stderr)
+        self.assertEqual(first.stdout, second.stdout)
+        self.assertNotIn("private-session", second.stderr)
+        self.assertNotIn("Repeated", self.run_cli("guide", "demo", "--limit", "2").stderr)
+        self.env["CODEX_THREAD_ID"] = "other"
+        self.assertNotIn("Repeated", self.run_cli("guide", "demo", "--limit", "2").stderr)
+        path.write_bytes(bytes([111, 0]))
+        self.assert_error(self.run_cli("guide", "demo", "--limit", "2"))
+        self.assert_error(self.run_cli("next", "demo"))
+        self.assertEqual(self.ok("metrics", "demo")["claims"], 0)
+
+    def test_repeat_notice_needs_session_and_matching_state(self):
+        self.env.pop("CLAUDE_CODE_SESSION_ID", None)
+        self.plan_build("demo", build_plan({"work": task(inputs=["source"])}))
+        args = ("guide", "demo")
+        for _ in range(2):
+            self.assertEqual(self.run_cli(*args).stderr, "")
+        self.env["CLAUDE_CODE_SESSION_ID"] = "session-b"
+        self.assertEqual(self.run_cli(*args).stderr, "")
+        self.assertIn("Repeated", self.run_cli(*args).stderr)
+        (self.root / "source").touch()
+        updated = self.run_cli(*args)
+        self.assertEqual(updated.stderr, "")
+        self.assertEqual(json.loads(updated.stdout)["selected"], ["work"])
+        self.ok("mark", "demo", "correction")
+        self.assertEqual(self.run_cli(*args).stderr, "")
+
+    def test_guide_flags_only_shared_reads_in_selected_nonreview_work(self):
+        (self.root / "shared").touch()
+        self.plan_build("demo", build_plan({
+            "a": task(inputs=["shared"]), "b": task(inputs=["shared"], kind="challenge"),
+            "c": task(inputs=["shared"]),
+        }))
+        guide = COMMAND.with_name("project-build")
+        def hints(limit):
+            result = json.loads(subprocess.check_output(
+                [guide, "guide", "demo", "--limit", str(limit)], env=self.env, cwd=self.root, text=True))
+            return [s for s in result["improvements"] if "shared input" in s]
+        self.assertEqual(hints(1), [])
+        self.assertEqual(hints(2), [])
+        self.assertEqual(len(hints(3)), 1)
+
     def test_reservation_order_matches_scan_as_claims_arrive(self):
         work = runpy.run_path(str(COMMAND))
         active = []

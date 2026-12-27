@@ -507,6 +507,49 @@ def guide(db, scope, plan, records, active, limit):
             "metrics": metrics(metric_rows(db, *scope))}
 
 
+def decision(db, scope, args):
+    """Remember a controller observation, never a capability or dispatch gate."""
+    identifier(args.operation)
+    identifier(args.target)
+    key = (*scope, args.operation, args.target)
+    previous = db.execute("""SELECT state,revision FROM build_decisions
+        WHERE root=? AND name=? AND operation=? AND target=?""", key).fetchone()
+    state, revision = previous or (None, 0)
+    if args.after:
+        require(len(args.after) == 1 and args.after[0] == revision and revision > 0,
+                "decision changed; check the current owner instruction and revision")
+    if state == args.state or (previous and args.state == "pending" and not args.after):
+        recorded = False
+    else:
+        require(not previous or args.after, "use --after with the current decision revision")
+        state, revision = args.state, revision + 1
+        db.execute("INSERT OR REPLACE INTO build_decisions VALUES (?,?,?,?,?,?)",
+                   (*key, state, revision))
+        recorded = True
+    return {"recorded": recorded, "decision": {
+        "action": args.operation, "target": args.target, "state": state, "revision": revision}}
+
+
+def controller_view(db, scope, args, result):
+    decisions = db.execute("""SELECT operation,target,state,revision FROM build_decisions
+        WHERE root=? AND name=? ORDER BY operation,target""", scope)
+    items = [{"action": a, "target": t, "state": s, "revision": r} for a, t, s, r in decisions]
+    if items:
+        result["decisions"] = items
+    session = os.getenv("CODEX_THREAD_ID") or os.getenv("CLAUDE_CODE_SESSION_ID")
+    if session:
+        # Compare only completed observations. Never cache a file, ticket or answer.
+        data = json.dumps([session, args.action, args.limit, result]).encode()
+        digest = hashlib.sha256(data).hexdigest()
+        old = db.execute("SELECT digest FROM build_reads WHERE root=? AND name=?", scope).fetchone()
+        if old == (digest,):
+            print(f"Repeated {args.action} returned the same queue view. Keep required checks.",
+                  file=sys.stderr)
+        else:
+            db.execute("INSERT OR REPLACE INTO build_reads VALUES (?,?,?)", (*scope, digest))
+    return result
+
+
 def run(db, args, incoming):
     db.execute("BEGIN IMMEDIATE")
     db.execute("""CREATE TABLE IF NOT EXISTS plans (
@@ -546,11 +589,21 @@ def run(db, args, incoming):
             incoming["integrate"]["_build"] = args.build
         plan, records = incoming, {}
     build = is_build_plan(plan)
-    if args.build or args.action in {"guide", "mark", "metrics", "retire"}:
+    if args.build or args.action in {"guide", "mark", "metrics", "retire", "decision"}:
         require(build,
                 "use a build plan with features, integration after all features, and verification after integration")
     if args.action == "metrics":
         return metrics(metric_rows(db, *scope))
+    if build:
+        db.execute("""CREATE TABLE IF NOT EXISTS build_decisions (
+            root TEXT, name TEXT, operation TEXT, target TEXT, state TEXT, revision INTEGER,
+            PRIMARY KEY(root,name,operation,target))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS build_reads (
+            root TEXT, name TEXT, digest TEXT, PRIMARY KEY(root,name))""")
+        if args.action not in {"guide", "status"}:
+            db.execute("DELETE FROM build_reads WHERE root=? AND name=?", scope)
+    if args.action == "decision":
+        return decision(db, scope, args)
     if args.action == "retire":
         require(not any("ticket" in entry for entry in records.values()), "stop and release running jobs first")
         # Preserve the exact record in the same transaction. Older clients only see active plans.
@@ -569,7 +622,8 @@ def run(db, args, incoming):
                   for label, raw in running
                   for task, entry in json.loads(raw).items() if "ticket" in entry]
         if args.action == "guide":
-            return guide(db, scope, plan, records, active, args.limit)
+            snapshot = guide(db, scope, plan, records, active, args.limit)
+            return controller_view(db, scope, args, snapshot)
         if args.task is not None:
             require(args.task in plan, "unknown task")
         retry = args.task in records
@@ -600,6 +654,8 @@ def run(db, args, incoming):
     if args.action in {"plan", "status"}:
         for name, details in result["tasks"].items():
             details["writes"] = plan[name]["writes"]
+    if args.action == "status" and args.build:
+        return controller_view(db, scope, args, result)
     if args.action != "status":
         db.execute("INSERT OR REPLACE INTO plans VALUES (?,?,?,?,?)",
                    (*scope, json.dumps(plan), json.dumps(records),
@@ -612,12 +668,17 @@ def main():
     parser.set_defaults(limit=0, task=None, build=False)
     actions = parser.add_subparsers(dest="action", required=True)
     for action in ("list", "overview", "plan", "status", "next", "finish", "release", "recover",
-                   "guide", "mark", "metrics", "retire"):
+                   "guide", "mark", "metrics", "retire", "decision"):
         cmd = actions.add_parser(action, allow_abbrev=False)
         if action == "metrics":
             cmd.add_argument("name", nargs="?")
         elif action not in {"list", "overview"}:
             cmd.add_argument("name")
+        if action == "decision":
+            cmd.add_argument("operation")
+            cmd.add_argument("target")
+            cmd.add_argument("state", choices=("pending", "approved", "held", "denied", "cancelled"))
+            cmd.add_argument("--after", type=int, action="append")
         if action == "mark":
             cmd.add_argument("event", choices=MARKS)
         if action in {"next", "guide"}:

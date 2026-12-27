@@ -98,6 +98,23 @@ When the handoff explicitly closes an old build, confirm the replacement and use
 
 Retirement moves the saved plan and results into local history in one transaction. It leaves project files untouched. The build leaves the active list and future lesson suggestions. Named `resume` and `guide` report the retirement. Metrics remain available. Older tools see no active plan under that name. Use a new name for any authorized follow-up.
 
+### Decisions and repeated reads
+
+For a resumable build the controller records only a short action and target ID. Use a distinct target for a different revision, audience or scope. Keep evidence and expiry in the existing handoff. Never store the question, reply, private paths or credentials in IDs.
+
+```sh
+project-build decision demo publish release-v2 pending
+project-build decision demo publish release-v2 approved --after 1
+project-build decision demo install site-v2 held
+project-build resume demo
+```
+
+Check the conversation and existing authority first. If a question is necessary, record `pending` before asking. Only the caller that gets `recorded: true` should ask. A repeat returns the existing decision. If interrupted before sending, confirm delivery before retrying. Record an explicit answer as `approved`, `held` or `denied`. Use `cancelled` for withdrawn questions. To change a record, use `--after` with its current revision. On a conflict, reread the decision and owner instruction. Never retry a stale update blindly.
+
+Named guide, status and resume show current decisions for that folder and build. The controller checks live authority before acting. Notes never grant permission, dispatch a job or lift a hold. Keep blocked actions out of assignments. An independent approval for another action stays in scope. The queue never forwards these notes to workers. Continue counting actual interruptions only with `mark`.
+
+Guide flags shared inputs in the selected batch, excluding independent challengers. With a host-provided `CODEX_THREAD_ID` or `CLAUDE_CODE_SESSION_ID`, an identical guide or underlying build status read also produces a stderr reminder. The local queue stores one digest per build of the last observed session, operation, limit and result. A matching summary does not prove unchanged files. Every check still runs. No shell history, chat logs or unrelated tool calls are monitored.
+
 ### Measuring progress
 
 Use `project-build metrics NAME` for a build or `project-build metrics` for this folder. The queue counts assignments, explicit retries, finishes and stopped jobs locally. Failed operations do not count. Elapsed time runs from the first tracked claim to the first tracked verification and includes pauses. A folder total adds those durations and can include overlapping builds. Older work has no backfilled counts. It is not a measure of agent speed.

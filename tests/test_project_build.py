@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -70,6 +71,55 @@ class BuildTest(unittest.TestCase):
             ((cwd or self.root) / path).write_text("tested", encoding="utf-8")
         self.cmd(self.queue, "finish", name, job["id"], job["ticket"],
                  result or "Checked " + job["id"], cwd=cwd)
+
+    def test_controller_uses_one_process(self):
+        # A child launch raises before it can change the queue.
+        probe = """
+import runpy, sys
+def guard(event, args):
+    if event == "subprocess.Popen":
+        raise RuntimeError("unexpected child")
+sys.addaudithook(guard)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        for action in ("plan", "guide", "next"):
+            result = subprocess.run(
+                [sys.executable, "-c", probe, self.build, action, "example"],
+                cwd=self.root, env=dict(os.environ, HOME=str(self.home)),
+                input=json.dumps(self.brief), capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(json.loads(result.stdout))
+
+    def test_compiled_plan_still_obeys_queue_limit(self):
+        self.brief["action"] = "a" * 1950
+        self.brief["tasks"] = {f"k{i}": {"goal": "x", "check": "y" * 300} for i in range(498)}
+        self.plan("oversized", ok=False)
+        self.cmd(self.build, "resume", "oversized", ok=False)
+
+    def test_competing_controllers_reserve_each_task_once(self):
+        self.plan()
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            batches = list(pool.map(lambda _: self.next_jobs(), range(3)))
+        self.assertCountEqual([job["id"] for batch in batches for job in batch], ["chart", "labels"])
+        self.assertEqual(self.cmd(self.build, "metrics", "example")["claims"], 2)
+
+    def test_legacy_queue_runs_once_as_a_command(self):
+        tool = self.root / "project-build"
+        shutil.copy2(self.build, tool)
+        queue = tool.with_name("project-work")
+        queue.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+Path('called').touch(exist_ok=False)
+print(json.dumps({"args": sys.argv[1:]}))
+""")
+        queue.chmod(0o700)
+        self.assertEqual(self.cmd(tool, "metrics"), {"args": ["metrics"]})
+        shutil.copy2(self.queue, queue)
+        queue.chmod(0o600)
+        self.cmd(tool, "metrics", ok=False)
 
     def test_repeat_notice_distinguishes_build_views(self):
         self.plan()

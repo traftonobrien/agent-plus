@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# agent-plus: queue-v1
 """Local, cooperative scheduling for controller chats. Never runs a task or a check."""
 import argparse
 import hashlib
@@ -544,7 +545,7 @@ def controller_view(db, scope, args, result):
     session = os.getenv("CODEX_THREAD_ID") or os.getenv("CLAUDE_CODE_SESSION_ID")
     if session:
         # Compare only completed observations. Never cache a file, ticket or answer.
-        view = os.getenv("AGENT_PLUS_BUILD_VIEW") if args.action == "status" else None
+        view = args.view if args.action == "status" else None
         if view not in ("resume", "recall"):
             view = args.action
         # Only a currently completed verify task carries its result in the live snapshot.
@@ -674,8 +675,8 @@ def run(db, args, incoming):
     return result
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+def main(argv, source, view):
+    parser = argparse.ArgumentParser(prog="project-work", description=__doc__, allow_abbrev=False)
     parser.set_defaults(limit=0, task=None, build=False)
     actions = parser.add_subparsers(dest="action", required=True)
     for action in ("list", "overview", "plan", "status", "next", "finish", "release", "recover",
@@ -705,10 +706,12 @@ def main():
             cmd.add_argument("result")
         if action == "recover":
             cmd.add_argument("--confirmed-stopped", action="store_true", required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    args.view = view
     incoming = None
     if args.action == "plan":
-        source = sys.stdin.buffer.read(1_048_577)
+        if source is None:
+            source = sys.stdin.buffer.read(1_048_577)
         require(len(source) <= 1_048_576, "split plans larger than 1 MiB")
         incoming = json.loads(source.decode("utf-8"), object_pairs_hook=unique)
         normalize(incoming)
@@ -721,12 +724,15 @@ def main():
     require(not database.is_symlink() and (not database.exists() or (
         database.is_file() and database.stat().st_nlink == 1)), "unsafe database path")
     with sqlite3.connect(database, timeout=10) as db:
-        result = run(db, args, incoming)
-    print(json.dumps(result))
+        return run(db, args, incoming)
+
+
+def queue_command(argv, source, view):
+    try:
+        return main(argv, source, view)
+    except (OSError, ValueError, sqlite3.Error, RecursionError) as error:
+        sys.exit(f"project-work: {error}")
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (OSError, ValueError, sqlite3.Error, RecursionError) as error:
-        sys.exit(f"project-work: {error}")
+    print(json.dumps(queue_command(None, None, os.getenv("AGENT_PLUS_BUILD_VIEW"))))

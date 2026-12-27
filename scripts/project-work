@@ -183,13 +183,51 @@ def reservations(reads, writes):
             for kind, paths in (("read", reads), ("write", writes))}
 
 
-def first_blocker(active, kind, paths):
-    if not paths:
-        return None
-    for owner, held in active:
-        if any(overlap(x, y) for x in held[kind] for y in paths):
-            return owner
-    return None
+def prefixes(path):
+    # Match overlap() on the stored key, including its slash boundaries.
+    end = path.rfind("/")
+    while end >= 0:
+        yield path[:end]
+        end = path.rfind("/", 0, end)
+
+
+class ReservationIndex:
+    """Index one lock kind in claim order, including claims appended during a wave."""
+
+    def __init__(self, active, kind):
+        self.active = active
+        self.kind = kind
+        self.indexed = None
+        self.exact = {}
+        self.below = {}
+
+    def first_blocker(self, paths):
+        if not paths or not self.active:
+            return None
+        # A single input/output pair rarely pays for indexing every running claim.
+        # Scan at most once, then share the index across the rest of the wave.
+        if self.indexed is None:
+            self.indexed = 0
+            if len(paths) <= 2:
+                for owner, held in self.active:
+                    if any(overlap(x, y) for x in held[self.kind] for y in paths):
+                        return owner
+                return None
+        while self.indexed < len(self.active):
+            for path in self.active[self.indexed][1][self.kind]:
+                self.exact.setdefault(path, self.indexed)
+                for parent in prefixes(path):
+                    self.below.setdefault(parent, self.indexed)
+            self.indexed += 1
+
+        # An owner can hold the requested path, a descendant or an ancestor.
+        # The earliest owner wins across all requested paths.
+        first = self.indexed
+        for path in paths:
+            first = min(first, self.exact.get(path, first), self.below.get(path, first))
+            for parent in prefixes(path):
+                first = min(first, self.exact.get(parent, first))
+        return self.active[first][0] if first < self.indexed else None
 
 
 def changed_file(files, cache):
@@ -236,6 +274,8 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None):
     # The plan determines the protections, regardless of which client claimed it.
     build = is_build_plan(plan)
     tasks, jobs, sources = {}, [], {}
+    writers = ReservationIndex(active, "write")
+    readers = ReservationIndex(active, "read")
     if cache is None:
         cache = {}
     for name in schedule(plan):
@@ -263,7 +303,7 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None):
         locks = reservations(inputs, task["writes"])
         versions = {p: records[p]["version"] for p in parents}
         # A completed output can be read concurrently but never reused mid-write.
-        writing = first_blocker(active, "write", locks["read"] + locks["write"])
+        writing = writers.first_blocker(locks["read"] + locks["write"])
         path = checking = None
         try:
             if not writing and old and versions == old["parents"]:
@@ -278,7 +318,7 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None):
                     tasks[name] = {"state": "done", "result": old["result"]}
                     continue
             # Writers were checked above. Only a new write can block on a reader.
-            blocker = writing or first_blocker(active, "read", locks["write"])
+            blocker = writing or readers.first_blocker(locks["write"])
             if blocker:
                 tasks[name] = {"state": "busy", "blocked_by": blocker}
                 if preview:

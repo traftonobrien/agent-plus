@@ -471,6 +471,11 @@ def declared_files(plan):
             for field in ("inputs", "context", "writes") for path in task[field]}
 
 
+def curated_lesson(tasks):
+    result = tasks.get("verify", {}).get("result", "")
+    return result[7:].strip() if result.startswith("Reuse: ") else ""
+
+
 def guide(db, scope, plan, records, active, limit):
     cache = {}
     snapshot = wave(plan, records, active.copy(), limit, None, preview=True, cache=cache)
@@ -495,12 +500,12 @@ def guide(db, scope, plan, records, active, limit):
             if not is_build_plan(prior):
                 continue
             recorded = json.loads(raw)
-            result = recorded.get("verify", {}).get("result", "")
-            if not result.startswith("Reuse: ") or not result[7:].strip() or files.isdisjoint(declared_files(prior)):
+            candidate = curated_lesson(recorded)
+            if not candidate or files.isdisjoint(declared_files(prior)):
                 continue
             previous = wave(prior, recorded, active, 0, None, cache=cache, lesson=True)
             if previous["tasks"].get("verify", {}).get("state") == "done":
-                lessons.append({"source": name, "candidate": result[7:].strip()})
+                lessons.append({"source": name, "candidate": candidate})
                 if len(lessons) == 3:
                     break
     return {"tasks": tasks, "selected": snapshot["selected"], "lessons": lessons,
@@ -539,11 +544,17 @@ def controller_view(db, scope, args, result):
     session = os.getenv("CODEX_THREAD_ID") or os.getenv("CLAUDE_CODE_SESSION_ID")
     if session:
         # Compare only completed observations. Never cache a file, ticket or answer.
-        data = json.dumps([session, args.action, args.limit, result]).encode()
+        view = os.getenv("AGENT_PLUS_BUILD_VIEW") if args.action == "status" else None
+        if view not in ("resume", "recall"):
+            view = args.action
+        # Only a currently completed verify task carries its result in the live snapshot.
+        if view == "recall" and not curated_lesson(result["tasks"]):
+            return result
+        data = json.dumps([session, view, args.limit, result]).encode()
         digest = hashlib.sha256(data).hexdigest()
         old = db.execute("SELECT digest FROM build_reads WHERE root=? AND name=?", scope).fetchone()
         if old == (digest,):
-            print(f"Repeated {args.action} returned the same queue view. Keep required checks.",
+            print(f"Repeated {view} returned the same queue view. Keep required checks.",
                   file=sys.stderr)
         else:
             db.execute("INSERT OR REPLACE INTO build_reads VALUES (?,?,?)", (*scope, digest))

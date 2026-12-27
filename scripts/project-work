@@ -362,6 +362,7 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None, l
                 tasks[name]["reason"] = reason
             if len(jobs) >= limit or (selected and selected != name) or (build and old and not selected):
                 continue
+            checking = path = None
             context, hashes = read_inputs(task, first)
         except (OSError, ValueError) as exc:
             if lesson:
@@ -372,7 +373,11 @@ def wave(plan, records, active, limit, selected, *, preview=False, cache=None, l
                 raise InvalidBrief(f"{name}: {exc}") from exc
             tasks[name] = {"state": "blocked", "reason": str(exc)}
             if preview:
-                tasks[name]["reason"] = f"Declared file is missing or unsafe: {checking or path}"
+                declared = checking or path
+                tasks[name]["reason"] = (
+                    f"Declared file is missing or unsafe: {declared}"
+                    if declared else "Cannot read a declared input."
+                )
             if selected == name:
                 raise
             continue

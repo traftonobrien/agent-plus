@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -18,13 +20,16 @@ COMMAND = ROOT / "scripts" / "agent-plus"
 
 
 class AgentPlusLifecycleTests(unittest.TestCase):
-    def run_command(self, *arguments: str, expected: int = 0, command: Path = COMMAND) -> Any:
+    def run_command(
+        self, *arguments: str, expected: int = 0, command: Path = COMMAND, timeout: float | None = None
+    ) -> Any:
         result = subprocess.run(
             [str(command), *arguments],
             cwd=ROOT,
             check=False,
             text=True,
             capture_output=True,
+            timeout=timeout,
         )
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return result
@@ -228,6 +233,18 @@ class AgentPlusLifecycleTests(unittest.TestCase):
         relatives.append(".agent-plus/install-manifest.json")
         return {relative: (target / relative).read_bytes() for relative in relatives}
 
+    def seed_prior_file(self, target: Path, commit_index: int = 0) -> tuple[Path, bytes]:
+        manifest_path = target / ".agent-plus/install-manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        relative = sorted(manifest["managed_files"])[commit_index]
+        path = target / relative
+        candidate = path.read_bytes()
+        prior = candidate + b"\nSynthetic prior release.\n"
+        path.write_bytes(prior)
+        manifest["managed_files"][relative] = hashlib.sha256(prior).hexdigest()
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        return path, candidate
+
     def assert_installation_snapshot(self, target: Path, snapshot: dict[str, bytes]) -> None:
         for relative, expected in snapshot.items():
             self.assertEqual((target / relative).read_bytes(), expected, relative)
@@ -347,6 +364,8 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                         self.assertRaises(KeyboardInterrupt),
                     ):
                         operation(root)
+                    transaction = root / ".agent-plus/.transactions" / self.journal(root)["transaction_id"]
+                    self.assertEqual(transaction.exists(), interruption != "after")
                     startup = root / "scripts/ai-context.sh"
                     startup.chmod(0o644)
                     self.run_command("recover", "--target", str(root), expected=1)
@@ -356,6 +375,7 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                     self.assertIn("restored prior" if outcome == "restore" else "retained upgraded", result.stdout)
                     self.run_command("status", "--target", str(root))
                     self.assertFalse(self.journal_path_exists(root))
+                    self.assertFalse(transaction.exists())
 
     def test_audit_interrupted_addition_distinguishes_owner_replacement(self) -> None:
         manager = self.load_manager()
@@ -1083,13 +1103,73 @@ class AgentPlusLifecycleTests(unittest.TestCase):
             self.assertFalse((target / ".agent-plus/upgrade-transaction.json").exists())
             self.assertFalse(any((target / ".agent-plus/.transactions").iterdir()))
 
+    def test_upgrade_reports_verified_version_after_source_changes(self) -> None:
+        manager = self.load_manager()
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.initialize(target)
+            version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+            original_cleanup = manager._cleanup_workspace
+            original_version = manager._version_from_fs
+            cleanup_complete = False
+
+            def cleanup(filesystem: Any, transaction_id: str) -> None:
+                nonlocal cleanup_complete
+                original_cleanup(filesystem, transaction_id)
+                cleanup_complete = True
+
+            def read_version(filesystem: Any) -> str:
+                return "999.0.0" if cleanup_complete else original_version(filesystem)
+
+            with (
+                mock.patch.object(manager, "_cleanup_workspace", side_effect=cleanup),
+                mock.patch.object(manager, "_version_from_fs", side_effect=read_version),
+                mock.patch("builtins.print") as output,
+            ):
+                manager.upgrade(target)
+
+            self.assertTrue(cleanup_complete)
+            self.assertFalse(self.journal_path_exists(target))
+            output.assert_called_once_with(f"Agent+ upgraded to {version} at {target.resolve()}")
+
+    def test_lifecycle_cli_rejects_unhashable_adoption_and_journal_fields(self) -> None:
+        manager = self.load_manager()
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.initialize(target)
+            adoption = target / manager.ADOPTION_RELATIVE
+            declaration = {
+                "schema_version": manager.ADOPTION_SCHEMA,
+                "mode": "legacy-adopted",
+                "startup_check_path": manager.STARTUP_CHECK_RELATIVE,
+            }
+            for malformed in ([], {}):
+                adoption.write_text(json.dumps({**declaration, "profile": malformed}), encoding="utf-8")
+                for action in ("status", "upgrade", "doctor"):
+                    with self.subTest(action=action, malformed=malformed):
+                        result = self.run_command(action, "--target", str(target), expected=1)
+                        self.assertEqual(result.stderr.strip(), "AGENT_PLUS_ERROR Invalid Agent+ legacy adoption profile")
+            adoption.unlink()
+
+            self.induce_commit_failure(manager, target, 2)
+            journal = target / ".agent-plus/upgrade-transaction.json"
+            original = self.journal(target)
+            for field in ("profile", "state"):
+                for malformed in ([], {}):
+                    with self.subTest(field=field, malformed=malformed):
+                        journal.write_text(json.dumps({**original, field: malformed}), encoding="utf-8")
+                        result = self.run_command("recover", "--target", str(target), expected=1)
+                        self.assertEqual(result.stderr.strip(), f"AGENT_PLUS_ERROR Invalid transaction {field}")
+
     def test_commit_failures_leave_one_recoverable_transaction_and_restore_exact_bytes(self) -> None:
         manager = self.load_manager()
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary) / "project"
             target.mkdir()
             self.initialize(target)
+            changed_file, candidate = self.seed_prior_file(target)
             snapshot = self.installation_snapshot(target)
+            prior = changed_file.read_bytes()
             managed_count = len(json.loads((target / ".agent-plus/install-manifest.json").read_text())["managed_files"])
             for failure_point, fail_at in (
                 ("first", 1),
@@ -1100,6 +1180,7 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                     if self.journal_path_exists(target):
                         self.run_command("recover", "--target", str(target))
                     self.induce_commit_failure(manager, target, fail_at)
+                    self.assertEqual(changed_file.read_bytes(), prior if failure_point == "first" else candidate)
                     current = self.journal(target)
                     self.assertEqual(current["schema_version"], "agent-plus-upgrade-transaction/v3")
                     self.assertEqual(current["state"], "RECOVERY_REQUIRED")
@@ -1302,8 +1383,10 @@ class AgentPlusLifecycleTests(unittest.TestCase):
             target = Path(temporary) / "project"
             target.mkdir()
             self.initialize(target)
+            changed_file, candidate = self.seed_prior_file(target, commit_index=1)
             snapshot = self.installation_snapshot(target)
-            self.induce_commit_failure(manager, target, 2)
+            self.induce_commit_failure(manager, target, 3)
+            self.assertEqual(changed_file.read_bytes(), candidate)
             before = self.journal(target)
             transaction = target / ".agent-plus/.transactions" / before["transaction_id"]
             recovery_files = tuple(before["recovery_files"])
@@ -1325,10 +1408,11 @@ class AgentPlusLifecycleTests(unittest.TestCase):
 
             with (
                 mock.patch.object(manager, "_copy_to_atomic_restore", side_effect=fail_restore),
-                self.assertRaises(manager.ManagerError) as raised,
+                self.assertRaisesRegex(manager.ManagerError, "injected partial restore failure.*retry recover"),
             ):
                 manager.recover(target)
-            self.assertIn("retry recover", str(raised.exception))
+            self.assertEqual(calls, 2)
+            self.assertEqual(changed_file.read_bytes(), candidate)
             failed = self.journal(target)
             self.assertEqual(failed["state"], "RECOVERY_REQUIRED")
             self.assertEqual(
@@ -1423,43 +1507,64 @@ class AgentPlusLifecycleTests(unittest.TestCase):
             self.assertFalse(self.journal_path_exists(target))
 
     def test_killed_upgrade_is_detected_and_recovered_after_restart(self) -> None:
+        probe = """
+import importlib.util
+import sys
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location(
+    "agent_plus_child", Path("scripts/agent_plus_manager.py")
+)
+manager = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(manager)
+replace = manager._replace_for_upgrade
+
+def pause_after_replace(*args, **kwargs):
+    result = replace(*args, **kwargs)
+    print("replacement published", flush=True)
+    sys.stdin.read(1)
+    return result
+
+manager._replace_for_upgrade = pause_after_replace
+manager.upgrade(Path(sys.argv[1]))
+"""
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary) / "project"
             target.mkdir()
             self.initialize(target)
+            manifest_path = target / ".agent-plus/install-manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            first = min(manifest["managed_files"])
+            victim = target / first
+            candidate_bytes = victim.read_bytes()
+            prior_bytes = b"synthetic prior release bytes\n"
+            self.assertNotEqual(prior_bytes, candidate_bytes)
+            victim.write_bytes(prior_bytes)
+            manifest["managed_files"][first] = hashlib.sha256(prior_bytes).hexdigest()
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             snapshot = self.installation_snapshot(target)
-            child = subprocess.Popen(
-                [
-                    os.fspath(__import__("sys").executable),
-                    "-c",
-                    (
-                        "import importlib.util, pathlib, sys, time; "
-                        "spec=importlib.util.spec_from_file_location('agent_plus_child', "
-                        "pathlib.Path('scripts/agent_plus_manager.py')); "
-                        "module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module); "
-                        "real=module._replace_for_upgrade; calls=[0]; "
-                        "exec(\"def slow(source_fd, destination_parent_fd, destination_name, phase, expected, live, workspace_fd):\\n calls[0] += 1\\n result=real(source_fd, destination_parent_fd, destination_name, phase, expected, live, workspace_fd)\\n if calls[0] == 1: time.sleep(30)\\n return result\"); "
-                        "module._replace_for_upgrade=slow; module.upgrade(pathlib.Path(sys.argv[1]))"
-                    ),
-                    str(target),
-                ],
+            with subprocess.Popen(
+                [sys.executable, "-c", probe, str(target)],
                 cwd=ROOT,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
-            )
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                if self.journal_path_exists(target) and self.journal(target)["state"] == "COMMITTING":
-                    break
-                time.sleep(0.02)
-            self.assertTrue(self.journal_path_exists(target))
-            child.kill()
-            child.wait(timeout=5)
-            if child.stdout is not None:
-                child.stdout.close()
-            if child.stderr is not None:
-                child.stderr.close()
+            ) as child:
+                try:
+                    readable, _, _ = select.select([child.stdout], [], [], 10)
+                    self.assertTrue(readable, "Timed out waiting for the first replacement")
+                    self.assertEqual(child.stdout.readline().strip(), "replacement published")
+                    self.assertIsNone(child.poll())
+                    journal = self.journal(target)
+                    self.assertEqual(journal["state"], "COMMITTING")
+                    self.assertEqual(journal["commit_files"][0], first)
+                    self.assertEqual(journal["committed_files"], [])
+                    self.assertEqual(victim.read_bytes(), candidate_bytes)
+                finally:
+                    child.kill()
+                    _, stderr = child.communicate(timeout=5)
+                self.assertEqual(child.returncode, -signal.SIGKILL, stderr)
             self.run_command("status", "--target", str(target), expected=1)
             self.run_command("recover", "--target", str(target))
             self.assert_installation_snapshot(target, snapshot)
@@ -1472,9 +1577,9 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                 target = Path(temporary) / "project"
                 target.mkdir()
                 self.initialize(target)
+                self.seed_prior_file(target)
                 original = self.installation_snapshot(target)
                 self.induce_commit_failure(manager, target, 2)
-                (target / "AGENTS.md").write_bytes(b"mixed managed state")
                 mixed = self.installation_snapshot(target)
                 journal = self.journal(target)
                 if attack == "snapshot":
@@ -1482,13 +1587,15 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                     victim = transaction / "snapshot" / next(iter(journal["recovery_files"]))
                     victim.chmod(0o644)
                     victim.write_bytes(b"tampered snapshot")
+                    diagnostic = "Recovery snapshot integrity mismatch: "
                 else:
                     (target / ".agent-plus/upgrade-transaction.json").write_text(
                         '{"schema_version":"agent-plus-upgrade-transaction/v1"}',
                         encoding="utf-8",
                     )
-                with self.assertRaises(manager.ManagerError):
-                    manager.recover(target)
+                    diagnostic = "Invalid Agent+ transaction journal"
+                result = self.run_command("recover", "--target", str(target), expected=1)
+                self.assertTrue(result.stderr.startswith(f"AGENT_PLUS_ERROR {diagnostic}"), result.stderr)
                 if attack == "snapshot":
                     self.assertEqual(self.journal(target)["state"], "RECOVERY_REQUIRED")
                 self.assertEqual(self.installation_snapshot(target), mixed)
@@ -1808,10 +1915,14 @@ class AgentPlusLifecycleTests(unittest.TestCase):
 
                 with (
                     mock.patch.object(manager, "_copy_for_upgrade", side_effect=fail_copy),
-                    self.assertRaises(manager.ManagerError),
+                    self.assertRaisesRegex(manager.ManagerError, f"injected {phase} failure"),
                 ):
                     manager.upgrade(target)
-                self.assertTrue(self.journal_path_exists(target))
+                self.assertEqual(calls, 1)
+                journal = self.journal(target)
+                self.assertEqual(journal["state"], "ABORTED" if phase == "snapshot" else "RECOVERY_REQUIRED")
+                self.assertEqual(journal["snapshot_complete"], phase == "stage")
+                self.assertFalse(journal["stage_complete"])
                 self.assert_installation_snapshot(target, original)
                 self.run_command("recover", "--target", str(target))
                 self.assertFalse(self.journal_path_exists(target))
@@ -1835,18 +1946,20 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                 manager.upgrade(target)
             self.assertIn("cleanup", str(raised.exception))
             self.assertEqual(self.journal(target)["state"], "COMMITTED")
-            self.assertTrue(captured["transaction"])
+            transaction = target / ".agent-plus/.transactions" / captured["transaction"]
+            self.assertTrue(transaction.is_dir())
             manager.recover(target)
             self.assertFalse(self.journal_path_exists(target))
+            self.assertFalse(transaction.exists())
+            self.run_command("status", "--target", str(target))
 
     def test_lock_blocks_upgrade_status_and_recover(self) -> None:
-        manager = self.load_manager()
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary) / "project"
             target.mkdir()
             self.initialize(target)
             lock = target / ".agent-plus/upgrade.lock"
-            child = subprocess.Popen(
+            with subprocess.Popen(
                 [
                     sys.executable,
                     "-c",
@@ -1861,22 +1974,22 @@ class AgentPlusLifecycleTests(unittest.TestCase):
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 text=True,
-            )
-            self.assertIsNotNone(child.stdout)
-            self.assertEqual(child.stdout.readline().strip(), "LOCKED")
-            try:
-                for action in (manager.status, manager.upgrade, manager.recover):
-                    with self.subTest(action=action.__name__), self.assertRaises(
-                        manager.ManagerError
-                    ):
-                        action(target)
-            finally:
-                if child.stdin is not None:
-                    child.stdin.close()
-                child.wait(timeout=5)
-                if child.stdout is not None:
-                    child.stdout.close()
-            manager.status(target)
+            ) as child:
+                try:
+                    readable, _, _ = select.select([child.stdout], [], [], 5)
+                    self.assertTrue(readable, "Timed out waiting for the lock holder")
+                    self.assertEqual(child.stdout.readline().strip(), "LOCKED")
+                    for action in ("status", "upgrade", "recover"):
+                        with self.subTest(action=action):
+                            result = self.run_command(action, "--target", str(target), expected=1, timeout=5)
+                            self.assertEqual(
+                                result.stderr.strip(),
+                                "AGENT_PLUS_ERROR Another Agent+ upgrade or recover is in progress",
+                            )
+                finally:
+                    child.kill()
+                    child.wait(timeout=5)
+            self.run_command("status", "--target", str(target), timeout=5)
 
     def test_lock_release_preserves_replacement_owner(self) -> None:
         manager = self.load_manager()

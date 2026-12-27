@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -171,27 +170,39 @@ class JsonResourceTests(unittest.TestCase):
             "profile": "research",
             "startup_check_path": ".agent-plus/project-startup-check.sh",
         }
-        for payload in payloads():
-            for mode in ("normal-manifest", "legacy-declaration", "legacy-manifest"):
-                with (
-                    self.subTest(mode=mode),
-                    tempfile.TemporaryDirectory() as directory,
-                ):
-                    root = Path(directory)
-                    (root / ".agent-plus").mkdir()
-                    (root / "scripts").mkdir()
-                    doctor = root / "scripts/agent-plus-doctor.sh"
-                    shutil.copy2(ROOT / "scripts/agent-plus-doctor.sh", doctor)
-                    (root / ".agent-plus/install-manifest.json").write_text(payload)
-                    if mode == "legacy-declaration":
-                        (root / ".agent-plus/legacy-adoption.json").write_text(payload)
-                    elif mode == "legacy-manifest":
-                        (root / ".agent-plus/legacy-adoption.json").write_text(
-                            json.dumps(declaration)
-                        )
-                    self.assert_block(
-                        ["sh", str(doctor), "--target", str(root)], root, "Invalid"
-                    )
+        for mode in ("normal-manifest", "legacy-declaration", "legacy-manifest"):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                subprocess.run(
+                    [
+                        str(ROOT / "scripts/agent-plus"), "init", "--target", directory,
+                        "--profile", "research", "--brain-note", "Synthetic Example",
+                    ],
+                    cwd=ROOT, capture_output=True, timeout=10, check=True,
+                )
+                agent = root / ".agent-plus"
+                declaration_path = agent / "legacy-adoption.json"
+                legacy = mode.startswith("legacy-")
+                if legacy:
+                    declaration_path.write_text(json.dumps(declaration))
+                    hook = agent / "project-startup-check.sh"
+                    hook.write_text("#!/bin/sh\nexit 0\n")
+                    hook.chmod(0o755)
+                doctor = ["sh", str(root / "scripts/agent-plus-doctor.sh"), "--target", directory]
+                healthy = subprocess.run(doctor, cwd=root, capture_output=True, text=True, timeout=5)
+                self.assertEqual(healthy.returncode, 0, healthy.stdout + healthy.stderr)
+                self.assertIn("[legacy-adopted]" if legacy else "AGENT_PLUS_STRUCTURE_PASS", healthy.stdout)
+
+                if mode == "legacy-declaration":
+                    path, fragment = declaration_path, "Invalid legacy adoption declaration:"
+                else:
+                    path, fragment = agent / "install-manifest.json", "Invalid install manifest:"
+                original = path.read_bytes()
+                for payload in payloads():
+                    with self.subTest(mode=mode, size=len(payload)):
+                        path.write_text(payload)
+                        self.assert_block(doctor, root, fragment)
+                        path.write_bytes(original)
 
 
 if __name__ == "__main__":

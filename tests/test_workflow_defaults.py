@@ -41,85 +41,71 @@ class WorkflowDefaultTests(unittest.TestCase):
         self.assertIn("Workers never delegate", workflow)
         self.assertIn("zero parallel workers during live execution", workflow)
 
-    def test_delegation_table_lists_each_worker_effort_once(self) -> None:
+    def test_delegation_table_matches_work_to_worker_and_effort(self) -> None:
         workflow = (ROOT / "AI_WORKFLOW.md").read_text(encoding="utf-8")
         heading = "## Direct model delegation\n"
         self.assertEqual(workflow.count(heading), 1)
         section = workflow.split(heading)[1].split("\n## ", 1)[0]
         rows = [line for line in section.splitlines() if line.startswith("|")]
         self.assertEqual(rows[:2], ["| Work | Worker | Effort |", "| --- | --- | --- |"])
-        pairs = []
-        for row in rows[2:]:
-            work, worker, effort = (cell.strip() for cell in row.strip("|").split("|"))
-            self.assertTrue(work, row)
-            pairs.append((worker, effort))
-        self.assertCountEqual(pairs, [
-            ("gpt-6-luna", "high"),
-            ("gpt-6.2-sol", "medium"),
-            ("gpt-6.2-sol", "high"),
-            ("gpt-6.3-astra", "high"),
-            ("gpt-6.1-terra", "medium"),
+        assignments = [
+            tuple(cell.strip() for cell in row.strip("|").split("|"))
+            for row in rows[2:]
+        ]
+        self.assertCountEqual(assignments, [
+            ("Repeated decisions under clear rules, such as matching approved box scores to games",
+             "gpt-6-luna", "high"),
+            ("Typical components, tests, fixes and focused research", "gpt-6.2-sol", "medium"),
+            ("Substantial implementation, difficult debugging within a known design, synthesis across sources",
+             "gpt-6.2-sol", "high"),
+            ("Major planning, workflow design, model assumptions and architecture spanning systems",
+             "gpt-6.3-astra", "high"),
+            ("Primarily visual browser inspection", "gpt-6.1-terra", "medium"),
         ])
 
     def test_documentation_correction_requires_separate_owner_authority(self) -> None:
+        workflow = (ROOT / "AI_WORKFLOW.md").read_text()
+        section = workflow.split("### Mechanical documentation correction", 1)[1].split("\n### ", 1)[0]
+        for rule in ("explicit standing owner instruction", "first recorded engineering BLOCK",
+                     "fresh independent PASS", "Never repeat this route"):
+            self.assertIn(rule, section)
         for root in (ROOT, ROOT / "bootstrap/base"):
-            workflow = (root / "AI_WORKFLOW.md").read_text()
-            section = workflow.split("### Mechanical documentation correction", 1)[1].split("\n### ", 1)[0]
-            for rule in ("explicit standing owner instruction", "first recorded engineering BLOCK",
-                         "fresh independent PASS", "Never repeat this route"):
-                self.assertIn(rule, section)
             for name in ("AGENTS.md", "CLAUDE.md"):
                 profile = (root / name).read_text()
                 self.assertIn("AI_WORKFLOW.md#engineering-closure-and-review", profile)
                 self.assertNotIn("owner authorizes one mechanical", profile)
 
     def test_canonical_and_bootstrap_controls_match(self) -> None:
-        for relative in (
-            "AGENTS.md",
-            "AI_AGENT_OUTPUT_POLICY.md",
-            "AI_WORKFLOW.md",
-            "ESSENTIAL_WORK_PROTOCOL.md",
-            ".cursor/rules/agent-plus-output.mdc",
-            ".planning/templates/ESSENTIAL-TASK.md",
+        # The shared startup portability test covers the workflow, protocol and output policy.
+        for relative in (".cursor/rules/agent-plus-output.mdc", ".planning/templates/ESSENTIAL-TASK.md"):
+            self.assertEqual(
+                (ROOT / relative).read_bytes(),
+                (ROOT / "bootstrap/base" / relative).read_bytes(),
+                relative,
+            )
+
+    def test_control_defaults_are_documented(self) -> None:
+        for root in (ROOT, ROOT / "bootstrap/base"):
+            instructions = (root / "AGENTS.md").read_text()
+            for phrase in ("one authorized launch", "zero AI polling", "one result check"):
+                self.assertIn(phrase, instructions, str(root.relative_to(ROOT)))
+
+        workflow = (ROOT / "AI_WORKFLOW.md").read_text()
+        section = workflow.split("### Choose by judgment\n", 1)[1].split("\n### ", 1)[0]
+        for phrase in (
+            "worker preferences, not requirements",
+            "without another owner prompt",
+            "explicitly required by the owner or a frozen task remains binding",
+            "does not grant a retry",
         ):
-            canonical = (ROOT / relative).read_text(encoding="utf-8")
-            bootstrap = (ROOT / "bootstrap/base" / relative).read_text(encoding="utf-8")
-            if relative == "AGENTS.md":
-                for phrase in ("one authorized launch", "zero AI polling", "one result check"):
-                    self.assertIn(phrase, canonical, relative)
-                    self.assertIn(phrase, bootstrap, relative)
-            elif relative == "AI_WORKFLOW.md":
-                for phrase in ("one authorized launch", "must not poll", "one result"):
-                    self.assertIn(phrase, canonical, relative)
-                    self.assertIn(phrase, bootstrap, relative)
-                for phrase in (
-                    "worker preferences, not requirements",
-                    "without another owner prompt",
-                    "explicitly required by the owner or a frozen task remains binding",
-                    "does not grant a retry",
-                ):
-                    self.assertIn(phrase, " ".join(canonical.split()), relative)
-                self.assertEqual(canonical, bootstrap, relative)
-            elif relative == "ESSENTIAL_WORK_PROTOCOL.md":
-                for phrase in ("AI_WORKFLOW.md#unattended-execution", "AI_WORKFLOW.md#attempt-boundary-and-pre-attempt-correction", "AI_WORKFLOW.md#capacity-and-context-limits"):
-                    self.assertIn(phrase, canonical, relative)
-                    self.assertIn(phrase, bootstrap, relative)
-            elif relative == ".planning/templates/ESSENTIAL-TASK.md":
-                for field in (
-                    "unattended_execution:",
-                    "polling_policy:",
-                    "active_chain_capsule:",
-                    "authority_refs:",
-                ):
-                    self.assertIn(field, canonical)
-                    self.assertIn(field, bootstrap)
-            if relative in (
-                "AI_AGENT_OUTPUT_POLICY.md",
-                "ESSENTIAL_WORK_PROTOCOL.md",
-                ".planning/templates/ESSENTIAL-TASK.md",
-                ".cursor/rules/agent-plus-output.mdc",
-            ):
-                self.assertEqual(canonical, bootstrap, relative)
+            self.assertIn(phrase, " ".join(section.split()))
+
+        protocol = (ROOT / "ESSENTIAL_WORK_PROTOCOL.md").read_text()
+        for route in ("unattended-execution", "capacity-and-context-limits"):
+            self.assertIn(f"AI_WORKFLOW.md#{route}", protocol)
+        template = (ROOT / ".planning/templates/ESSENTIAL-TASK.md").read_text()
+        for field in ("active_chain_capsule:", "authority_refs:"):
+            self.assertIn(field, template)
 
     def test_request_meaning_contract_reaches_new_installations(self) -> None:
         # Exercise the actual delivery path, not just the source copies.
@@ -140,29 +126,10 @@ class WorkflowDefaultTests(unittest.TestCase):
                     self.assertIn('Ordinary work', state)
                 for relative in (".planning/templates/ESSENTIAL-TASK.md", "ESSENTIAL_WORK_PROTOCOL.md"):
                     self.assertEqual((target / relative).read_bytes(), (ROOT / relative).read_bytes())
-                template = (target / ".planning/templates/ESSENTIAL-TASK.md").read_text()
-                for field in (
-                    "Owner request", "Output mode and excluded work", "Unresolved consequential scope",
-                    "Semantic contract", "Known-answer cases", "Current and reconstruction ownership",
-                    "Prior evidence search", "Prior evidence disposition", "Authority separation",
-                ):
-                    self.assertIn(field, template)
-                protocol = (target / "ESSENTIAL_WORK_PROTOCOL.md").read_text()
-                for requirement in (
-                    "do not create another assignment or expand authority",
-                    "units, sign convention, row grain, metric type",
-                    "scalar, vector, grouped, and missing-value behavior",
-                    "Retain the regression that exposed a defect",
-                    "historical reconstruction separate from the normal entry point",
-                    "REUSE_IDENTICAL", "REUSE_WITH_TASK_DELTA", "CONFLICT_REVIEW",
-                    "NOT_APPLICABLE", "never transfers another task's permissions",
-                ):
-                    self.assertIn(requirement, protocol)
                 instructions = (target / "AGENTS.md").read_text()
                 for requirement in ("Replace the existing handoff", "historical boundary",
                                     "Reconcile current tracker summaries", "A stated future step"):
                     self.assertIn(requirement, instructions)
-                self.assertIn("source-shaped fixture", protocol)
                 self.assertIn("Use applicable standing source grants", instructions)
                 self.assertIn("do not invent a metadata-only restriction", instructions)
                 if profile == "research":
@@ -173,36 +140,49 @@ class WorkflowDefaultTests(unittest.TestCase):
                                  "Preserve existing required identity checks"):
                         self.assertIn(rule, installed.decode())
 
+    def test_request_meaning_contract_defines_required_fields(self) -> None:
+        template = (ROOT / ".planning/templates/ESSENTIAL-TASK.md").read_text()
+        section = template.split("## Request and meaning\n", 1)[1].split("\n## ", 1)[0]
+        for field in (
+            "Owner request", "Output mode and excluded work", "Unresolved consequential scope",
+            "Semantic contract", "Known-answer cases", "Current and reconstruction ownership",
+        ):
+            self.assertIn(f"- **{field}:**", section)
+        protocol = " ".join((ROOT / "ESSENTIAL_WORK_PROTOCOL.md").read_text().split())
+        for requirement in (
+            "do not create another assignment or expand authority",
+            "units, sign convention, row grain, metric type",
+            "scalar, vector, grouped, and missing-value behavior",
+            "Retain the regression that exposed a defect",
+            "historical reconstruction separate from the normal entry point",
+            "source-shaped fixture",
+        ):
+            self.assertIn(requirement, protocol)
+
     def test_prior_evidence_disposition_separates_reuse_from_authority(self) -> None:
-        protocol = (ROOT / "ESSENTIAL_WORK_PROTOCOL.md").read_text(encoding="utf-8")
-        template = (ROOT / ".planning/templates/ESSENTIAL-TASK.md").read_text(
-            encoding="utf-8"
-        )
+        protocol = (ROOT / "ESSENTIAL_WORK_PROTOCOL.md").read_text()
+        section = protocol.split("## Prior evidence disposition\n", 1)[1].split("\n### ", 1)[0]
+        template = (ROOT / ".planning/templates/ESSENTIAL-TASK.md").read_text()
+        fields = dict(re.findall(r"^- \*\*([^*]+):\*\* (.+)$", template, re.MULTILINE))
         for disposition in (
             "REUSE_IDENTICAL",
             "REUSE_WITH_TASK_DELTA",
             "CONFLICT_REVIEW",
             "NOT_APPLICABLE",
         ):
-            self.assertIn(disposition, protocol)
-            self.assertIn(disposition, template)
-        for search_key in (
-            "source identity",
-            "semantic component",
-            "implementation surface",
-        ):
-            self.assertIn(search_key, protocol)
-            self.assertIn(search_key, template)
-        for retained_authority in (
-            "permissions",
-            "population",
-            "results",
-            "receipts",
-            "task status",
-            "publication decision",
-            "release authority",
-        ):
-            self.assertIn(retained_authority, " ".join(protocol.split()))
+            self.assertIn(f"- `{disposition}`:", section)
+            self.assertIn(disposition, fields["Prior evidence disposition"])
+        for search_key in ("source identity", "semantic component", "implementation surface"):
+            self.assertIn(search_key, section)
+            self.assertIn(search_key, fields["Prior evidence search"])
+        self.assertIn("changed population, denominator, output", " ".join(section.split()))
+        self.assertIn(
+            "Reuse of a component never transfers another task's permissions, acceptance receipts, "
+            "task status, publication decision, or release authority.",
+            " ".join(section.split()),
+        )
+        for authority in ("permissions", "population", "results", "receipts", "status", "publication", "release"):
+            self.assertIn(authority, fields["Authority separation"])
 
     def test_existing_task_route_precedes_new_discovery(self) -> None:
         router = (ROOT / "skills/agent-plus/SKILL.md").read_text()
@@ -254,6 +234,7 @@ class WorkflowDefaultTests(unittest.TestCase):
 
     def test_unattended_contract_is_complete(self) -> None:
         workflow = (ROOT / "AI_WORKFLOW.md").read_text(encoding="utf-8")
+        workflow = " ".join(workflow.split("## Unattended execution\n", 1)[1].split("\n## ", 1)[0].split())
         template = (ROOT / ".planning/templates/ESSENTIAL-TASK.md").read_text(
             encoding="utf-8"
         )
@@ -261,6 +242,9 @@ class WorkflowDefaultTests(unittest.TestCase):
             "one authorized launch",
             "must not poll",
             "one result check",
+            "process writes its own progress and terminal state",
+            "check against the named terminal evidence and acceptance rule",
+            "missing terminal evidence, or failed return check consumes the authorization and returns `BLOCK`",
             "Do not fall back, relaunch, or retry",
             "new explicit authorization",
         ):
@@ -305,31 +289,16 @@ class WorkflowDefaultTests(unittest.TestCase):
         self.assertIn("**Attempt-start evidence:**", template)
         self.assertIn("**Pre-attempt correction allowance:**", template)
 
-    def test_pre_attempt_boundary_distributed_files_match_bootstrap(self) -> None:
-        for relative in (
-            "AI_WORKFLOW.md",
-            "ESSENTIAL_WORK_PROTOCOL.md",
-            ".planning/templates/ESSENTIAL-TASK.md",
-        ):
-            self.assertEqual(
-                (ROOT / relative).read_bytes(),
-                (ROOT / "bootstrap/base" / relative).read_bytes(),
-            )
-
     def test_lean_r_migration_defaults_are_portable(self) -> None:
-        for relative in (
-            "ESSENTIAL_WORK_PROTOCOL.md",
-            "bootstrap/base/ESSENTIAL_WORK_PROTOCOL.md",
+        protocol = (ROOT / "ESSENTIAL_WORK_PROTOCOL.md").read_text(encoding="utf-8")
+        for phrase in (
+            "Port complete accepted behavior",
+            "representative volume",
+            "Cache expensive stable stages separately",
+            "Preserve failed attempts alongside the eventual result",
+            "do not create a second metrics ledger",
         ):
-            protocol = (ROOT / relative).read_text(encoding="utf-8")
-            for phrase in (
-                "Port complete accepted behavior",
-                "representative volume",
-                "Cache expensive stable stages separately",
-                "Preserve failed attempts alongside the eventual result",
-                "do not create a second metrics ledger",
-            ):
-                self.assertIn(phrase, protocol)
+            self.assertIn(phrase, protocol)
 
         profile = (ROOT / "bootstrap/profiles/research/PROFILE.md").read_text(
             encoding="utf-8"
@@ -348,30 +317,26 @@ class WorkflowDefaultTests(unittest.TestCase):
                 self.assertIn(phrase, protocol)
 
     def test_active_chain_and_exact_target_defaults_are_portable(self) -> None:
-        for relative in (
-            "AI_WORKFLOW.md",
-            "bootstrap/base/AI_WORKFLOW.md",
+        workflow = (ROOT / "AI_WORKFLOW.md").read_text(encoding="utf-8")
+        for heading, phrase in (
+            ("Bounded session modes", ".agent-plus/active-chain.json"),
+            ("Bounded session modes", "routing state only"),
+            ("Capacity and context limits", "live authority"),
+            ("Repeated failures", "OWNER_DECISION_REQUIRED"),
+            ("Continuous repair default", "LOOP_DETECTED"),
         ):
-            text = (ROOT / relative).read_text(encoding="utf-8")
-            for phrase in (
-                ".agent-plus/active-chain.json",
-                "live authority",
-                "OWNER_DECISION_REQUIRED",
-                "LOOP_DETECTED",
-                "routing state only",
-            ):
-                self.assertIn(phrase, text, relative)
-
-        for relative in ("ESSENTIAL_WORK_PROTOCOL.md", "bootstrap/base/ESSENTIAL_WORK_PROTOCOL.md"):
-            text = (ROOT / relative).read_text(encoding="utf-8")
-            for route in (
-                "AI_WORKFLOW.md#engineering-closure-and-review",
-                "AI_WORKFLOW.md#continuous-repair-default",
-                "AI_WORKFLOW.md#bounded-session-modes",
-            ):
-                self.assertIn(route, text, relative)
+            section = workflow.split(heading + "\n", 1)[1]
+            self.assertIn(phrase, re.split(r"\n#{2,3} ", section, maxsplit=1)[0])
 
         protocol = (ROOT / "ESSENTIAL_WORK_PROTOCOL.md").read_text(encoding="utf-8")
+        for route in (
+            "AI_WORKFLOW.md#engineering-closure-and-review",
+            "AI_WORKFLOW.md#continuous-repair-default",
+            "AI_WORKFLOW.md#bounded-session-modes",
+        ):
+            self.assertIn(route, protocol)
+
+        protocol = protocol.split("## Implementation subtraction ladder\n", 1)[1].split("\n## ", 1)[0]
         self.assertIn("inspect the exact dependency graph", protocol)
         self.assertRegex(protocol, re.compile(r"Reuse\s+current expensive ancestors"))
         profile = (ROOT / "bootstrap/profiles/research/PROFILE.md").read_text(encoding="utf-8")

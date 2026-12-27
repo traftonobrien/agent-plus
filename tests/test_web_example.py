@@ -80,3 +80,19 @@ class WebExampleTests(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "^restore failed$"),
                 ):
                     web.readiness(db, scratch)
+
+    def test_readiness_requires_source_documents_to_be_deleted_before_restore(self):
+        with TemporaryDirectory() as temp:
+            scratch = Path(temp).resolve()
+            with closing(sqlite3.connect(scratch / "fixture.sqlite")) as db:
+                web.create_fixture(db)
+                db.execute(
+                    "CREATE TRIGGER keep_documents BEFORE DELETE ON documents "
+                    "BEGIN SELECT RAISE(IGNORE); END"
+                )
+                with (
+                    patch.object(web, "restore", wraps=web.restore) as restore,
+                    self.assertRaisesRegex(ValueError, "^restore source documents failed$"),
+                ):
+                    web.readiness(db, scratch)
+                restore.assert_not_called()

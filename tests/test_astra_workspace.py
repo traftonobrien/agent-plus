@@ -107,26 +107,31 @@ class StartupContextTests(unittest.TestCase):
                                cwd=ROOT, capture_output=True, check=True)
                 agent = project / '.agent-plus'
                 hook = agent / 'project-startup-check.sh'
-                hook.write_text('#!/bin/sh\necho ran\n')
+                runs = project / 'runs'
+                hook.write_text('#!/bin/sh\necho ran >> runs\necho ran\n')
                 hook.chmod(0o755)
                 self.assertIn('ran', self.run_context(project, *args).stdout)
+                self.assertEqual(runs.read_text(), 'ran\n')
+                runs.unlink()
                 for name in ('upgrade-transaction.pending', 'upgrade-transaction.json'):
                     marker = agent / name
                     marker.touch()
                     result = self.run_context(project, *args)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(result.stdout, '')
+                    self.assertFalse(runs.exists())
                     marker.unlink()
                 (project / 'AGENTS.md').write_text('Unexpected change')
                 result = self.run_context(project, *args)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, '')
+                self.assertFalse(runs.exists())
 
     def test_invalid_startup_arguments_fail_before_the_hook(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             project = self.make_project(Path(temporary))
             hook = project / '.agent-plus/project-startup-check.sh'
-            hook.write_text('#!/bin/sh\necho ran\n')
+            hook.write_text('#!/bin/sh\necho ran >> runs\necho ran\n')
             hook.chmod(0o755)
             for arguments in [('--instructions',), ('--instructions-loaded', 'extra'),
                               ('--instructions-loaded', '--instructions-loaded')]:
@@ -135,6 +140,7 @@ class StartupContextTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertEqual(result.stdout, '')
                     self.assertIn('Usage: ai-context.sh [--instructions-loaded]', result.stderr)
+                    self.assertFalse((project / 'runs').exists())
 
     def test_instructions_loaded_emits_instructions_when_hook_updates_them(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -151,10 +151,12 @@ done
 python3 -m scripts.package_tests >/dev/null
 python3 scripts/anti_loop_guard.py \
   --ledger .agent-plus/engineering-boundaries.json \
-  --packet .agent-plus/engineering-closure-example.json >/dev/null
+  --packet .agent-plus/engineering-closure-example.json \
+  --require-complete-engineering-review >/dev/null
 python3 bootstrap/base/scripts/anti_loop_guard.py \
   --ledger bootstrap/base/.agent-plus/engineering-boundaries.json \
-  --packet bootstrap/base/.agent-plus/engineering-closure-example.json >/dev/null
+  --packet bootstrap/base/.agent-plus/engineering-closure-example.json \
+  --require-complete-engineering-review >/dev/null
 python3 scripts/active_chain_guard.py \
   --root . \
   --capsule .agent-plus/active-chain-example.json \
@@ -188,11 +190,36 @@ for relative in (
 print("Canonical/bootstrap guard bindings: PASS")
 PY
 
-for skill in skills/*/SKILL.md; do
-  for section in '## Trigger' '## Purpose' '## Required inputs' '## Allowed actions' '## Required outputs' '## Acceptance checks' '## Handoff requirements' '## Explicit limits'; do
-    grep -qF "$section" "$skill" || { printf 'Missing skill section: %s in %s\n' "$section" "$skill" >&2; exit 1; }
-  done
-done
+python3 - <<'PY_SKILLS'
+from pathlib import Path
+import re
+
+required = (
+    "Trigger", "Purpose", "Required inputs", "Allowed actions", "Required outputs",
+    "Acceptance checks", "Handoff requirements", "Explicit limits",
+)
+for skill in sorted(Path("skills").glob("*/SKILL.md")):
+    headings = set()
+    open_fence = ""
+    for line in skill.read_text(encoding="utf-8").splitlines():
+        fence = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if fence:
+            marker, rest = fence.groups()
+            if open_fence:
+                if marker.startswith(open_fence) and not rest.strip():
+                    open_fence = ""
+            elif marker[0] == "~" or "`" not in rest:
+                open_fence = marker
+            continue
+        if open_fence:
+            continue
+        heading = re.fullmatch(r" {0,3}##[ \t]+(.*)", line)
+        if heading:
+            headings.add(re.sub(r"[ \t]+#+[ \t]*$", "", heading[1]).rstrip(" \t"))
+    for section in required:
+        if section not in headings:
+            raise SystemExit(f"Missing skill section: ## {section} in {skill}")
+PY_SKILLS
 
 grep -qF '$agent-plus-discovery-grill' skills/agent-plus/SKILL.md || {
   printf '%s\n' 'Agent+ router does not expose the discovery route.' >&2
@@ -299,6 +326,7 @@ python3 scripts/public_safety_scan.py
 python3 - <<'PY_TEXT'
 from pathlib import Path
 import re
+from string import punctuation
 import subprocess
 
 root = Path.cwd()
@@ -309,6 +337,58 @@ result = subprocess.run(
 )
 names = sorted(set(result.stdout.decode("utf-8").split("\0")) - {""})
 published = {root / name for name in names}
+# Scan inline link and image paths, including examples in code. Reference links and
+# section anchors require a separate check.
+opening_link = re.compile(r"\]\(\s*")
+# Title text may span lines. Consume escaped delimiters as a single unit.
+title = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))"""
+closing_link = re.compile(rf"(?:\s+{title})?\s*\)", re.DOTALL)
+# A backslash before ASCII punctuation makes one literal character.
+path_token = re.compile(rf"\\[{re.escape(punctuation)}]|.")
+
+
+def inline_destinations(text):
+    # An unfinished title cannot consume links in another paragraph.
+    for paragraph in re.split(r"\n[ \t]*\n", text):
+        yield from paragraph_destinations(paragraph)
+
+
+def paragraph_destinations(text):
+    next_link = 0
+    for opening in opening_link.finditer(text):
+        if opening.start() < next_link:
+            continue
+        end = opening.end()
+        angled = text.startswith("<", end)
+        if angled:
+            end += 1
+        depth = 0
+        destination = []
+        while token := path_token.match(text, end):
+            literal = token[0]
+            if literal in "<>\r" or (not angled and literal.isspace()):
+                break
+            if not angled:
+                if literal == "(":
+                    depth += 1
+                elif literal == ")":
+                    if depth == 0:
+                        break
+                    depth -= 1
+            destination.append(literal[-1])
+            end = token.end()
+        if angled:
+            if not text.startswith(">", end):
+                continue
+            end += 1
+        elif depth or not destination:
+            continue
+        closing = closing_link.match(text, end)
+        if closing:
+            next_link = closing.end()
+            yield "".join(destination)
+
+
 for name in names:
     path = root / name
     if path.suffix not in {".md", ".sh"}:
@@ -318,17 +398,17 @@ for name in names:
         raise SystemExit(f"Whitespace scan failed: {name}")
     if path.suffix != ".md":
         continue
-    for raw in re.findall(r'\]\(([^)]+)\)', text):
-        target = raw.split('#', 1)[0].strip('<>')
+    for destination in inline_destinations(text):
+        target = destination.split('#', 1)[0]
         if target and '://' not in target and not target.startswith('mailto:'):
             resolved = (path.parent / target).resolve()
             shipped = resolved in published or (
                 resolved.is_dir() and any(resolved in item.parents for item in published)
             )
             if not resolved.exists() or not shipped:
-                raise SystemExit(f'Broken public link: {name} -> {raw}')
+                raise SystemExit(f'Broken public link: {name} -> {destination}')
 print('Public Markdown and shell whitespace: PASS')
-print('Internal Markdown links: PASS')
+print('Internal Markdown link paths: PASS')
 PY_TEXT
 
 printf '%s\n' 'Public package validation: PASS'

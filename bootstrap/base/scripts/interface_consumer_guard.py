@@ -169,6 +169,25 @@ def _contains_any(path: Path, tokens: tuple[str, ...]) -> bool:
     return any(token in text for token in tokens)
 
 
+def _is_extensionless_launcher(path: Path) -> bool:
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return False
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb", buffering=0) as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise OSError("not regular")
+            return source.read(2) == b"#!"
+    except OSError as exc:
+        raise InterfaceConsumerGuardBlocked(
+            f"cannot check launcher header {path.name}"
+        ) from exc
+
+
+def _walk_error(error: OSError) -> None:
+    raise InterfaceConsumerGuardBlocked("cannot search directory") from error
+
+
 def _discover(
     root: Path, search_roots: tuple[Path, ...], tokens: tuple[str, ...]
 ) -> set[str]:
@@ -179,11 +198,14 @@ def _discover(
                 f"search root does not exist or is unsafe: {search_root}"
             )
     discovered: set[str] = set()
-    for directory, dirs, files in os.walk(root, followlinks=False):
+    for directory, dirs, files in os.walk(root, onerror=_walk_error, followlinks=False):
         dirs[:] = sorted(d for d in dirs if d not in _EXCLUDED)
         for name in sorted(files):
             path = Path(directory) / name
-            if path.suffix.lower() not in _TEXT_SUFFIXES:
+            suffix = path.suffix.lower()
+            if suffix not in _TEXT_SUFFIXES and (
+                suffix or not _is_extensionless_launcher(path)
+            ):
                 continue
             relative = path.relative_to(root).as_posix()
             _safe_file(root, relative)

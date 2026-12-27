@@ -49,7 +49,7 @@ scripts/agent-plus doctor --target "$project" --readiness &&
 printf 'Open this folder in your chat: %s\n' "$project"
 ```
 
-Look for `AGENT_PLUS_CURRENT` and `AGENT_PLUS_STARTUP_PASS`. They confirm installation and startup. A check cannot approve your data or certify an analysis. For a lasting installation, use a project directory you control and the [bootstrap guide](bootstrap-a-baseball-project.md). For an existing installation, start with [migration checks](releases/0.6.0.md).
+Look for `AGENT_PLUS_CURRENT` and `AGENT_PLUS_STARTUP_PASS`. They confirm installation and startup. A check cannot approve your data or certify an analysis. For a lasting installation, use a project directory you control and the [bootstrap guide](bootstrap-a-baseball-project.md). For an existing installation, start with [migration checks](bootstrap-a-baseball-project.md#check-and-upgrade-agent).
 
 ## Hand the idea to your chat
 

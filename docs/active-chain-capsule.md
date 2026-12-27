@@ -20,9 +20,13 @@ history to fit the routing limit. Counts of two or more still require architectu
 
 ## File location
 
-New Agent+ projects receive the managed guard and sanitized example. Copy
-`.agent-plus/active-chain-example.json` to `.agent-plus/active-chain.json`. The active capsule is
-ignored by Git because it is mutable local routing state. The guard rejects any capsule outside
+The managed example describes a completed chain. Use it only to check closeout.
+For a newly authorized chain, create `.agent-plus/active-chain.json` using the example's structure.
+Set the chain ID, objective, boundaries, authority references and failure count for the actual task.
+Set `status` to `active` and `current_stage` to the first stage ID. Start each stage with
+`status` set to `pending` and `evidence` set to an empty string. Preserve any ongoing chain.
+
+The distribution ignores the active capsule. In a Git consumer, check that `git check-ignore .agent-plus/active-chain.json` succeeds before creating the file. If needed, add the path to the local Git exclusions first. The guard rejects any capsule outside
 these two exact project-local paths and rejects a capsule reached through a symlink.
 
 ## Stage contract

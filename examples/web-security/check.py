@@ -136,6 +136,7 @@ def readiness(db: sqlite3.Connection, scratch: Path) -> dict[str, bool]:
     check_recovery(backup, "backup")
     with db:
         db.execute("DELETE FROM documents")
+    require(not documents(db), "restore source documents")
     target_path = scratch / "restored.sqlite"
     restore(backup, target_path)
     check_recovery(target_path, "restore")

@@ -17,7 +17,7 @@ Match every proposed claim to its required evidence level and evidence record.
 
 - Proposed claim text.
 - Research contract version.
-- Evidence record identifiers.
+- Available evidence record identifiers and any known evidence gaps.
 - Intended public wording.
 
 ## Allowed actions
@@ -35,8 +35,8 @@ Match every proposed claim to its required evidence level and evidence record.
 
 ## Acceptance checks
 
-- Each claim has an evidence record.
-- Claim level does not exceed evidence level.
+- Each supported claim links to a relevant evidence record at or above the claim's level.
+- Each missing-evidence BLOCK names the exact evidence gap.
 - Unsupported wording is removed or marked BLOCK.
 
 ## Handoff requirements

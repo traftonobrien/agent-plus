@@ -31,7 +31,6 @@ class InterfaceTests(unittest.TestCase):
 
     def test_entry_points(self):
         workflow = (ROOT / "AI_WORKFLOW.md").read_bytes()
-        self.assertEqual(workflow, (ROOT / "bootstrap/base/AI_WORKFLOW.md").read_bytes())
         self.assertIn(b"## Interface work", workflow)
         for guide in ("AGENTS.md", "CLAUDE.md"):
             text = (ROOT / "bootstrap/base" / guide).read_text()
@@ -60,10 +59,24 @@ class InterfaceTests(unittest.TestCase):
         self.cli("--target", child / "missing", code=2)
 
     def test_invalid_or_changed_reference(self):
-        for bad in ("../Local Guide.md", "missing", "https://example.invalid", "folder/",
-                    "/etc", "Local Guide.md#heading", "Local Guide.md/.."):
-            self.profile.write_text(self.link + "\n- [Bad](<../" + bad + ">)")
-            self.assertIn("line=2", self.cli("--target", self.app, code=1))
+        directory = self.app / "folder"
+        directory.mkdir()
+        absolute_file = self.app / "absolute.txt"
+        absolute_file.write_text("local fixture")
+        for target, diagnostic in (
+            (absolute_file.as_posix(), "expected local reference"),
+            ("..//absolute.txt", "check local file"),
+            ("../folder", "check local file"),
+            ("../folder/", "check local file"),
+            ("../../Local Guide.md", "check local file"),
+            ("../missing", "check local file"),
+            ("../https://example.invalid", "expected local reference"),
+            ("../Local Guide.md#heading", "check local file"),
+            ("../Local Guide.md/..", "check local file"),
+        ):
+            with self.subTest(target=target):
+                self.profile.write_text(f"{self.link}\n- [Bad](<{target}>)")
+                self.assertIn(f"UI_INVALID line=2 {diagnostic}", self.cli("--target", self.app, code=1))
         self.profile.write_text(self.link)
         self.guide.unlink()
         self.cli("--target", self.app, code=1)

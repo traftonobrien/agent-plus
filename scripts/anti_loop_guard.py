@@ -758,16 +758,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--packet", type=Path)
     parser.add_argument("--record-block", action="store_true")
     parser.add_argument("--require-complete-engineering-review", action="store_true")
-    parser.add_argument("--boundary-id")
-    parser.add_argument("--failure-class")
+    parser.add_argument("--boundary-id", help=argparse.SUPPRESS)
+    parser.add_argument("--failure-class", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    has_legacy_selectors = args.boundary_id is not None or args.failure_class is not None
     try:
         if args.record_block:
             if (
                 args.packet is None
                 or not args.require_complete_engineering_review
-                or args.boundary_id is not None
-                or args.failure_class is not None
+                or has_legacy_selectors
             ):
                 raise _error(
                     "E_INVALID_COMMAND",
@@ -775,6 +775,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
             output = _record_block_file(args.ledger, args.packet)
         else:
+            if has_legacy_selectors:
+                raise _error("E_INVALID_COMMAND", "use boundary_id and failure_class from the packet")
             if args.packet is None:
                 raise _error("E_MISSING_PACKET", "packet is required")
             ledger = load_ledger(args.ledger)

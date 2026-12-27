@@ -56,9 +56,13 @@ def _write_fixture(root: Path) -> dict[str, Any]:
 
     (root / ".agent-plus").mkdir()
     (root / guard.SMOKE_LOG).write_bytes(b"synthetic output")
+    inputs = {
+        path: hashlib.sha256((root / path).read_bytes()).hexdigest()
+        for path in ("src/interface.py", "src/runtime.py", "tests/test_shape.py")
+    }
     (root / guard.SMOKE_PATH).write_text(json.dumps({
         "schema_version": "agent-plus-interface-smoke/v1", "command": packet["real_shape_smoke"]["command"],
-        "exit_code": 0, "inputs": guard._snapshot_inputs(packet, root),
+        "exit_code": 0, "inputs": inputs,
         "output_sha256": hashlib.sha256(b"synthetic output").hexdigest()}))
     return packet
 

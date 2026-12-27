@@ -9,6 +9,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -520,7 +521,19 @@ class ProjectWorkTests(unittest.TestCase):
         }
         for name, plan in plans.items():
             with self.subTest(name=name):
-                initial = self.plan(name, plan)
+                features = {key: task() for key in plan if key not in {"integrate", "verify"}}
+                self.plan_build(name, build_plan(features or {"a": task()}))
+                database = self.home / ".local/state/agent-plus/work.sqlite"
+                with closing(sqlite3.connect(database)) as db, db:
+                    spec, = db.execute("SELECT spec FROM plans WHERE name=?", (name,)).fetchone()
+                    registered = json.loads(spec)
+                    self.assertIs(registered["integrate"]["_build"], True)
+                    malformed = {
+                        key: dict(registered[key], needs=request.get("needs", []))
+                        for key, request in plan.items()
+                    }
+                    db.execute("UPDATE plans SET spec=? WHERE name=?", (json.dumps(malformed), name))
+                initial = self.ok("status", name)["tasks"]
                 result = self.run_cli("next", name, "--build", "--limit", "10")
                 self.assert_error(result)
                 self.assertIn("use a build plan", result.stderr)
@@ -734,6 +747,34 @@ class ProjectWorkTests(unittest.TestCase):
         self.assertEqual(blocked["state"], "blocked")
         self.assertIn("approved", blocked["reason"])
         self.assertNotIn(str(private_path), json.dumps(blocked))
+
+    def test_guide_input_read_error_does_not_blame_the_last_declared_file(self):
+        root = self.root.resolve()
+        denied = root / "a-input"
+        denied.touch()
+        (root / "z-input").touch()
+        self.plan_build("build", build_plan({
+            "make": task(inputs=["a-input", "z-input"]),
+            "independent": task(),
+        }))
+        with patch.object(Path, "cwd", return_value=root), patch.object(Path, "home", return_value=self.home):
+            work = runpy.run_path(str(COMMAND))
+        original_open = os.open
+
+        def deny_first_input(path, *args, **kwargs):
+            if path == denied:
+                raise PermissionError(13, "Permission denied", str(denied))
+            return original_open(path, *args, **kwargs)
+
+        args = ["guide", "build", "--limit", "2"]
+        with patch("os.umask"), patch("os.open", deny_first_input):
+            result = work["main"](args, None, None)
+        blocked = result["tasks"]["make"]
+        self.assertEqual(blocked["state"], "blocked")
+        self.assertEqual(blocked["reason"], "Cannot read a declared input.")
+        self.assertEqual(result["selected"], ["independent"])
+        self.assertEqual(self.ok("metrics", "build")["claims"], 0)
+        self.assertEqual(self.ok(*args)["selected"], ["make", "independent"])
 
     def test_build_guide_limits_lessons_to_related_current_verified_builds(self):
         shared = self.root / "shared"

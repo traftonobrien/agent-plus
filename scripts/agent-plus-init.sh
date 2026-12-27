@@ -14,9 +14,9 @@ WITH_GITHUB_ACTIONS=false
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --target) TARGET_DIR=${2-}; shift 2 ;;
-    --profile) PROFILE=${2-}; shift 2 ;;
-    --brain-note) BRAIN_NOTE=${2-}; shift 2 ;;
+    --target) [ "$#" -ge 2 ] || usage; TARGET_DIR=$2; shift 2 ;;
+    --profile) [ "$#" -ge 2 ] || usage; PROFILE=$2; shift 2 ;;
+    --brain-note) [ "$#" -ge 2 ] || usage; BRAIN_NOTE=$2; shift 2 ;;
     --github-actions) WITH_GITHUB_ACTIONS=true; shift ;;
     *) usage ;;
   esac
@@ -26,7 +26,7 @@ done
 [ -d "$TARGET_DIR" ] || { printf 'Target directory does not exist: %s\n' "$TARGET_DIR" >&2; exit 1; }
 case "$PROFILE" in research|product|scouting) ;; *) printf 'Unknown profile: %s\n' "$PROFILE" >&2; exit 1;; esac
 
-TARGET_DIR=$(cd "$TARGET_DIR" && pwd)
+TARGET_DIR=$(CDPATH= cd -- "$TARGET_DIR" && pwd)
 case "$TARGET_DIR" in /|"$HOME") printf 'Refusing broad target: %s\n' "$TARGET_DIR" >&2; exit 1;; esac
 
 for directory in scripts tests .claude .claude/agents .codex .codex/agents; do

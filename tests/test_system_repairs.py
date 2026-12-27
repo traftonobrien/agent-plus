@@ -275,9 +275,22 @@ os.link = terminate
                     else:
                         (root / "owner.txt").write_text("owner sentinel")
                         path.symlink_to(root / "owner.txt")
+                    before = {
+                        entry.relative_to(root): entry.lstat()
+                        for entry in root.rglob("*")
+                    }
                     result = self.initialize(root)
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertFalse((root / "AGENTS.md").exists())
+                    after = {
+                        entry.relative_to(root): entry.lstat()
+                        for entry in root.rglob("*")
+                    }
+                    self.assertEqual(after.keys(), before.keys())
+                    for entry, stat in before.items():
+                        self.assertTrue(os.path.samestat(stat, after[entry]), entry)
+                        self.assertEqual(stat.st_mode, after[entry].st_mode, entry)
+                    if kind == "symlink":
+                        self.assertEqual(path.readlink(), root / "owner.txt")
                     self.assertEqual(
                         (
                             path / "owner.txt" if kind == "directory" else path
@@ -304,17 +317,22 @@ os.link = terminate
                 "BLOCK_ALREADY_RECORDED",
             )
             self.assertEqual(before, ledger.read_bytes())
+            raw["failure_class_coverage"].reverse()
+            packet.write_text(json.dumps(raw))
+            with self.assertRaises(anti.GuardError) as error:
+                anti._record_block_file(ledger, packet)
+            self.assertEqual(error.exception.code, "E_REPLAY_CONFLICT")
+            self.assertEqual(before, ledger.read_bytes())
+
             raw["packet_id"] += "-SECOND"
             packet.write_text(json.dumps(raw))
             self.assertEqual(anti._record_block_file(ledger, packet)["block_count"], 2)
+            before_second_replay = ledger.read_bytes()
             self.assertEqual(
                 anti._record_block_file(ledger, packet)["status"],
                 "BLOCK_ALREADY_RECORDED",
             )
-            raw["review_status"] = "planned"
-            packet.write_text(json.dumps(raw))
-            with self.assertRaises(anti.GuardError):
-                anti._record_block_file(ledger, packet)
+            self.assertEqual(before_second_replay, ledger.read_bytes())
 
     def fixture(self, root):
         (root / "src").mkdir()
@@ -480,6 +498,7 @@ os.link = terminate
                 check=False,
             )
             self.assertNotEqual(readiness.returncode, 0)
+            self.assertIn("Project startup check failed with exit status 19", readiness.stderr)
             hook.unlink()
             (root / "ESSENTIAL_WORK_PROTOCOL.md").unlink()
             startup = subprocess.run(
@@ -547,10 +566,10 @@ os.link = terminate
 
 
 class PublicInventoryValidationTests(unittest.TestCase):
-    def run_checks(self, root):
+    def run_checks(self, root, marker="PY_TEXT"):
         # Execute the production heredoc, without a second implementation.
         source = (ROOT / "scripts/validate-public-package.sh").read_text()
-        code = source.split("python3 - <<'PY_TEXT'\n", 1)[1].split("\nPY_TEXT\n", 1)[0]
+        code = source.split(f"python3 - <<'{marker}'\n", 1)[1].split(f"\n{marker}\n", 1)[0]
         return subprocess.run(
             [sys.executable, "-c", code], cwd=root,
             capture_output=True, text=True, check=False,
@@ -559,6 +578,28 @@ class PublicInventoryValidationTests(unittest.TestCase):
     def repository(self, root):
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         (root / ".gitignore").write_text("outputs/\n")
+
+    def test_required_skill_heading_must_be_exact_and_outside_fences(self):
+        other_sections = (
+            "## Purpose\n## Required inputs\n## Allowed actions\n## Required outputs\n"
+            "## Acceptance checks\n## Handoff requirements\n## Explicit limits\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            skill = root / "skills/example/SKILL.md"
+            skill.parent.mkdir(parents=True)
+            for misleading_heading in (
+                "## Triggering\n", "### Trigger\n", "Text mentions ## Trigger.\n",
+                "````markdown\n```\n## Trigger\n````\n", "~~~text\n## Trigger\n~~~\n",
+            ):
+                with self.subTest(misleading_heading=misleading_heading):
+                    skill.write_text(misleading_heading + other_sections)
+                    result = self.run_checks(root, "PY_SKILLS")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Missing skill section: ## Trigger in", result.stderr)
+            skill.write_text("```text\n## Triggering\n```\n## Trigger ##\n" + other_sections)
+            result = self.run_checks(root, "PY_SKILLS")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_ignored_evidence_is_not_read_or_mutated(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -614,6 +655,71 @@ class PublicInventoryValidationTests(unittest.TestCase):
             result = self.run_checks(root)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_titled_links_and_angle_destinations_with_parentheses_check_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+            (root / "target.md").write_text("Target.\n")
+            angle_target = root / "target (excerpt).md"
+            angle_target.write_text("Excerpt.\n")
+            (root / "public.md").write_text(
+                '[plain](target.md "Optional title (example)")\n'
+                "[angle](<target (excerpt).md#anchor> 'Optional title')\n"
+            )
+            result = self.run_checks(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Internal Markdown link paths: PASS", result.stdout)
+
+            angle_target.unlink()
+            result = self.run_checks(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Broken public link: public.md -> target (excerpt).md#anchor", result.stderr)
+
+    def test_bare_links_and_images_with_balanced_parentheses_check_the_full_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+            target = root / "target(a(b)c)(d).md"
+            target.write_text("Target.\n")
+            (root / "sample(pic).png").touch()
+            (root / "public.md").write_text(
+                '[link](target(a(b)c)(d).md#anchor "Title")\n'
+                '![image](sample(pic).png)\n'
+            )
+            result = self.run_checks(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            target.unlink()
+            (root / "target(a(b").write_text("A different path.\n")
+            result = self.run_checks(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Broken public link: public.md -> target(a(b)c)(d).md#anchor", result.stderr)
+
+    def test_escaped_link_destinations_check_decoded_paths(self):
+        for destination, filename in (
+            (r"sample\(open.md", "sample(open.md"),
+            (r"sample\)close.md", "sample)close.md"),
+            (r'sample\(part\).md "Title"', "sample(part).md"),
+            (r'<sample\(part \> section\).md> "Title"', "sample(part > section).md"),
+            (r"sample\\\(part.md", "sample\\(part.md"),
+            (r'sample.md "An \"escaped\" title"', "sample.md"),
+            ("sample.md 'Two\nlines'", "sample.md"),
+            (r"sample.md (An \(aside\))", "sample.md"),
+            ('public.md "unfinished\n\n[y](missing.md)\n\n"', "missing.md"),
+            (r"sample\word.md", "sample\\word.md"),
+        ):
+            with self.subTest(destination=destination), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.repository(root)
+                (root / "public.md").write_text(f"[link]({destination})\n")
+                result = self.run_checks(root)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Broken public link: public.md -> {filename}", result.stderr)
+
+                (root / filename).touch()
+                result = self.run_checks(root)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_public_markdown_and_shell_whitespace_still_block(self):
         for suffix in (".md", ".sh"):
             with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as directory:
@@ -628,7 +734,7 @@ class PublicInventoryValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = self.run_checks(Path(directory))
             self.assertNotEqual(result.returncode, 0)
-            self.assertNotIn("Internal Markdown links: PASS", result.stdout)
+            self.assertNotIn("Internal Markdown link paths: PASS", result.stdout)
 
     def test_public_link_to_ignored_only_target_blocks(self):
         with tempfile.TemporaryDirectory() as directory:

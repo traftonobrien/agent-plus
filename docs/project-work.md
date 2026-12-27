@@ -35,6 +35,8 @@ Use `project-reuse` where available to find relevant examples. Declare only perm
 
 The tool stores plans, reservations, fingerprints and summaries in the user's local SQLite database under `~/.local/state/agent-plus`. It leaves artifacts in place. Keep secrets and raw data out of plans, summaries and briefs. Results are reusable within the same root and named plan while declared bytes, modes and dependency versions match. Undeclared changes, remote state and changed assumptions require a new decision. Inspect stale artifacts before editing. Never discard another person's edits. Reuse grants no authority.
 
+When several jobs in a batch declare the same path in `inputs`, the queue opens it for each reader and compares two full content and mode checks before returning the batch. A mismatch cancels the batch without saving claims. Check the file before retrying. Each preview, dispatch and finish runs fresh checks. Text excerpts in `context` are always read separately.
+
 ## Interruptions
 
 - `next NAME --task ID` selects an independent ready task. A changed file type blocks that branch. Check status for the reason. A failed batch commits no reservations. Batches default to one job and allow up to 100 within the applicable budget. Split plans above 500 tasks or 1 MiB and assignments above 100 files.

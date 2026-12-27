@@ -1,4 +1,6 @@
+import hashlib
 import json
+import mmap
 import os
 import runpy
 import sqlite3
@@ -100,6 +102,56 @@ class ProjectWorkTests(unittest.TestCase):
         self.assertEqual(hints(1), [])
         self.assertEqual(hints(2), [])
         self.assertEqual(len(hints(3)), 1)
+
+    def test_shared_pointer_reads_are_bounded_and_finish_is_fresh(self):
+        with patch.object(Path, "cwd", return_value=self.root):
+            work = runpy.run_path(str(COMMAND))
+        source = self.root / "shared"
+        source.write_bytes(b"a" * 1048576)
+        plan = {f"job{i}": task(inputs=["shared"]) for i in range(100)}
+        work["normalize"](plan)
+        for preview in (True, False):
+            records = {}
+            with patch("hashlib.sha256", wraps=hashlib.sha256) as hashes:
+                work["wave"](plan, records, [], 100, None, preview=preview)
+                self.assertEqual(hashes.call_count, 2)
+            if preview:
+                self.assertFalse(records)
+        source.write_bytes(b"b" * 1048576)
+        for name in ("job0", "job99"):
+            with self.assertRaisesRegex(ValueError, "context changed"):
+                work["finish"](plan, records, name, "checked")
+
+    def test_mapped_change_during_batch_rolls_back_all_claims(self):
+        source = self.root.resolve() / "shared"
+        source.write_bytes(b"aaaa")
+        self.plan_build("demo", build_plan({name: task(inputs=["shared"]) for name in ("a", "b", "c")}))
+        with patch.object(Path, "cwd", return_value=source.parent), patch.object(Path, "home", return_value=self.home):
+            work = runpy.run_path(str(COMMAND))
+        original_open = os.open
+        for action in ("guide", "next"):
+            with source.open("r+b") as stream, mmap.mmap(stream.fileno(), 0) as data:
+                opens = 0
+
+                def change_between_readers(path, *args, **kwargs):
+                    nonlocal opens
+                    if path == source:
+                        opens += 1
+                        if opens == 2:
+                            data[0] ^= 1
+                    return original_open(path, *args, **kwargs)
+
+                with (
+                    patch("os.open", change_between_readers),
+                    patch("os.umask"),
+                    self.assertRaisesRegex(ValueError, "shared input changed"),
+                ):
+                    work["main"]([action, "demo", "--limit", "3"], None, None)
+            self.assertEqual(self.ok("metrics", "demo")["claims"], 0)
+        jobs = self.ok("next", "demo", "--limit", "3")["jobs"]
+        self.assertEqual(len(jobs), 3)
+        for job in jobs:
+            self.ok("finish", "demo", job["id"], job["ticket"], "checked")
 
     def test_reservation_order_matches_scan_as_claims_arrive(self):
         work = runpy.run_path(str(COMMAND))

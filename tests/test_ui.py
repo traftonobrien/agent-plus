@@ -117,6 +117,29 @@ class InterfaceTests(unittest.TestCase):
         self.assertIn("pixels=3 bounds=(511, 511, 1025, 1025)", self.cli("--compare", a, b, code=1))
 
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "optional Pillow")
+    def test_visual_comparison_with_legacy_getbbox(self):
+        import io
+        import runpy
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from PIL import Image
+
+        compare = runpy.run_path(str(ROOT / "scripts/agent_plus_ui.py"))["compare"]
+        a, b = self.app / "a.png", self.app / "b.png"
+        image = Image.new("RGBA", (1100, 20))
+        image.save(a)
+        image.putpixel((520, 2), (1, 2, 3, 0))
+        image.putpixel((568, 7), (0, 0, 0, 1))
+        image.putpixel((1040, 10), (0, 0, 1, 0))
+        image.save(b)
+        getbbox = Image.Image.getbbox
+        for legacy in (False, True):
+            method = (lambda self: getbbox(self)) if legacy else getbbox
+            with patch.object(Image.Image, "getbbox", method), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(compare(a, b), 1)
+            self.assertEqual(output.getvalue().strip(), "UI_DIFFERENT pixels=3 bounds=(520, 2, 1041, 11)")
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "optional Pillow")
     def test_visual_comparison(self):
         from PIL import Image
         a, b = self.app / "a.png", self.app / "b.png"

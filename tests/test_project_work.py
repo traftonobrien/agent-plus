@@ -1,5 +1,6 @@
 import json
 import os
+import runpy
 import sqlite3
 import subprocess
 import tempfile
@@ -7,6 +8,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 COMMAND = Path(__file__).resolve().parents[1] / "scripts/project-work"
 
@@ -48,6 +50,30 @@ class ProjectWorkTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertTrue(result.stderr.strip())
         self.assertNotIn("Traceback", result.stderr)
+
+    def test_reservation_order_matches_scan_as_claims_arrive(self):
+        work = runpy.run_path(str(COMMAND))
+        active = []
+        index = work["ReservationIndex"](active, "write")
+        queries = [["/a"], ["/a/child"], ["/a/child/file"], ["/ab"], ["/b", "/a"], ["/b", "/c"], []]
+        for owner, held in (("first", ["/a/child", "/c"]), ("second", ["/b"]), ("third", ["/a"])):
+            active.append((owner, {"write": held}))
+            for paths in queries:
+                expected = next((name for name, locks in active
+                                 if any(work["overlap"](x, y) for x in locks["write"] for y in paths)), None)
+                self.assertEqual(index.first_blocker(paths), expected)
+
+    def test_legacy_same_wave_conflicts_stay_reserved(self):
+        with patch.object(Path, "cwd", return_value=self.root):
+            work = runpy.run_path(str(COMMAND))
+        plan = {"first": task(writes=["folder/item"]), "second": task(writes=["folder"])}
+        work["normalize"](plan)
+        # A saved plan bypasses new-plan validation. Check both preview and dispatch.
+        preview = work["wave"](plan, {}, [], 2, None, preview=True)
+        self.assertEqual(preview["selected"], ["first"])
+        self.assertEqual(preview["tasks"]["second"]["blocked_by"], "first")
+        jobs = work["wave"](plan, {}, [], 2, None)["jobs"]
+        self.assertEqual([job["id"] for job in jobs], ["first"])
 
     def test_active_writers_take_priority_over_readers(self):
         (self.root / "shared").write_text("input")

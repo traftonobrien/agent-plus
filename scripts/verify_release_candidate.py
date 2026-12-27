@@ -556,16 +556,23 @@ def _write_files(root: Path, files: dict[str, FileValue]) -> None:
 def _stage_files(root: Path, files: dict[str, FileValue], env: dict[str, str]) -> str:
     _detached_git(root, ("read-tree", "--empty"), env)
     records = []
-    for path, value in sorted(files.items()):
-        oid = _text(
-            _detached_git(
-                root, ("hash-object", "--no-filters", "-w", "--stdin"), env, value.data
-            ),
-            "E_DETACHED_GIT",
-        ).strip()
-        if oid != _blob_oid(value.data):
+    # Keep literal public names out of Git's line-oriented path parser.
+    with tempfile.TemporaryDirectory(dir=root.parent) as directory:
+        spool = Path(directory)
+        paths = []
+        expected = []
+        for i, (path, value) in enumerate(sorted(files.items())):
+            with (spool / str(i)).open("xb") as stream:
+                stream.write(value.data)
+            paths.append(f"../{spool.name}/{i}\n".encode("ascii"))
+            oid = _blob_oid(value.data)
+            expected.append(f"{oid}\n".encode("ascii"))
+            records.append(f"{value.mode} {oid}\t{path}".encode())
+        actual = _detached_git(
+            root, ("hash-object", "--no-filters", "-w", "--stdin-paths"), env, b"".join(paths)
+        )
+        if actual != b"".join(expected):
             _error("E_DETACHED_OBJECT", "detached blob identity is incorrect")
-        records.append(f"{value.mode} {oid}\t{path}".encode())
     _detached_git(
         root, ("update-index", "-z", "--index-info"), env, b"\0".join(records) + b"\0"
     )

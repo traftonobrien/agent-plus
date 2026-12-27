@@ -70,7 +70,8 @@ def board(snapshot):
         stage = "implemented"
         if tasks["integrate"]["state"] == "done":
             stage = "verified" if tasks["verify"]["state"] == "done" else "integrated"
-    return {"recorded_stage": stage, "ready": [k for k, t in tasks.items() if t["state"] == "ready"],
+    notes = {"decisions": snapshot["decisions"]} if snapshot.get("decisions") else {}
+    return {**notes, "recorded_stage": stage, "ready": [k for k, t in tasks.items() if t["state"] == "ready"],
             "inspect": [k for k, t in tasks.items() if t["state"] in ("blocked", "stale", "busy")],
             "tasks": tasks}
 
@@ -178,6 +179,11 @@ def guide(snapshot):
             causes[name].add(name)
 
     suggestions = []
+    reads = Counter(path for name in available if tasks[name]["kind"] != "challenge"
+                    for path in tasks[name]["inputs"])
+    if any(count > 1 for count in reads.values()):
+        suggestions.append("Selected tasks share inputs. Check for duplicate reads of a shared input. "
+                           "Keep validation and independent review separate.")
     if snapshot["metrics"]["unnecessary_worker"]:
         suggestions.append("Can the controller absorb a handoff without losing an independent check?")
     if "ui" in areas:
@@ -213,6 +219,9 @@ def run(args):
         return work("retire", args.name)
     if args.action == "metrics":
         return work("metrics", *([args.name] if args.name is not None else []))
+    if args.action == "decision":
+        flags = [part for r in args.after or () for part in ("--after", r)]
+        return work("decision", args.name, args.operation, args.target, args.state, *flags)
     if args.action == "mark":
         return work("mark", args.name, args.event)
     if args.action == "next":
@@ -255,6 +264,12 @@ def main():
     preview = commands.add_parser("guide", help="inspect the next wave and project checks without claiming")
     preview.add_argument("name")
     preview.add_argument("--limit", type=int, default=1)
+    note = commands.add_parser("decision", allow_abbrev=False, help="remember an owner decision for this build")
+    note.add_argument("name")
+    note.add_argument("operation")
+    note.add_argument("target")
+    note.add_argument("state", help="pending, approved, held, denied or cancelled")
+    note.add_argument("--after", action="append", help="current revision when changing a decision")
     event = commands.add_parser("mark", help="count a controller observation locally")
     event.add_argument("name")
     event.add_argument("event", help="owner-question, correction, review-pass, review-block, lesson-used or unnecessary-worker")

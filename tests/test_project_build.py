@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -69,6 +70,64 @@ class BuildTest(unittest.TestCase):
             ((cwd or self.root) / path).write_text("tested", encoding="utf-8")
         self.cmd(self.queue, "finish", name, job["id"], job["ticket"],
                  result or "Checked " + job["id"], cwd=cwd)
+
+    def test_decision_retry_and_revision_checks(self):
+        self.plan()
+        command = (self.build, "decision", "example", "publish", "release")
+        pending = {"action": "publish", "target": "release", "state": "pending", "revision": 1}
+        self.assertEqual(self.cmd(*command, "pending"), {"recorded": True, "decision": pending})
+        self.cmd(*command, "held", ok=False)
+        held = dict(pending, state="held", revision=2)
+        self.assertEqual(self.cmd(*command, "held", "--after", "1"), {"recorded": True, "decision": held})
+        self.cmd(*command, "approved", "--after", "1", ok=False)
+        for state in ("held", "pending"):
+            self.assertEqual(self.cmd(*command, state), {"recorded": False, "decision": held})
+        for revision, state in enumerate(("denied", "cancelled"), start=3):
+            result = self.cmd(*command, state, "--after", str(revision - 1))
+            self.assertEqual(result, {"recorded": True, "decision": dict(held, state=state, revision=revision)})
+
+    def test_decisions_stay_with_the_controller_and_build(self):
+        self.plan()
+        self.plan("second")
+        other = self.root.with_name("other-project")
+        other.mkdir()
+        self.plan(cwd=other)
+        expected = []
+        for action, target, state in (("publish", "release", "held"), ("install", "release", "approved"),
+                                      ("install", "preview", "pending")):
+            self.cmd(self.build, "decision", "example", action, target, state)
+            expected.append(dict(action=action, target=target, state=state, revision=1))
+        self.plan()
+        for view in ("guide", "resume"):
+            summary = self.cmd(self.build, view, "example")
+            self.assertCountEqual(summary["decisions"], expected)
+            self.assertNotIn("decisions", self.cmd(self.build, view, "second"))
+            self.assertNotIn("decisions", self.cmd(self.build, view, "example", cwd=other))
+        jobs = self.next_jobs("--limit", "2")
+        self.assertCountEqual([job["id"] for job in jobs], ["chart", "labels"])
+        for token in ("decisions", "release", "preview"):
+            self.assertNotIn(token, json.dumps(jobs))
+
+    def test_decision_concurrent_pending_records_once(self):
+        self.plan()
+        command = (self.build, "decision", "example", "install", "preview", "pending")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            requests = [pool.submit(self.cmd, *command) for _ in range(2)]
+            replies = [request.result() for request in requests]
+        self.assertCountEqual([reply["recorded"] for reply in replies], [True, False])
+        expected = dict(action="install", target="preview", state="pending", revision=1)
+        for reply in replies:
+            self.assertEqual(reply["decision"], expected)
+        self.assertEqual(self.cmd(self.build, "resume", "example")["decisions"], [expected])
+
+    def test_decision_rejects_invalid_input_without_changes(self):
+        self.plan()
+        for args in (("", "release", "held"), ("publish", "", "held"), ("publish", "release", "maybe"),
+                     ("publish", "release", "approved", "--after", "-1")):
+            self.cmd(self.build, "decision", "example", *args, ok=False)
+        self.assertNotIn("decisions", self.cmd(self.build, "resume", "example"))
+        result = self.cmd(self.build, "decision", "example", "publish", "release", "pending")
+        self.assertEqual(result["decision"]["revision"], 1)
 
     def test_roles_and_recall_through_verify(self):
         self.brief["tasks"]["labels"]["kind"] = "visual"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +14,17 @@ CHECKER = ROOT / "scripts/editorial_preservation_check.py"
 
 
 class EditorialPassTests(unittest.TestCase):
+    def test_reordered_overlapping_and_nested_evidence(self) -> None:
+        check = runpy.run_path(str(CHECKER))["build_receipt"]
+        source = "cd abcde [item](https://example.org/a) 12 13"
+        revised = "abcde 13 [item](https://example.org/a) 12"
+        result = check(source, revised, ["cd", "abcde"])
+        self.assertEqual(result["missing_tokens"], [])
+        result = check(source, revised.replace("abcde", "cd").replace("13", ""), ["cd", "abcde"])
+        self.assertEqual(result["missing_tokens"], ["abcde", "13"])
+        with self.assertRaises(ValueError):
+            check(source, source, ["absent"])
+
     def test_skill_preserves_judgment_and_rejects_authorship_scoring(self) -> None:
         text = SKILL.read_text(encoding="utf-8")
         for phrase in (

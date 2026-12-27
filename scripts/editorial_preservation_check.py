@@ -45,7 +45,18 @@ def extract_tokens(text: str, protected: Iterable[str]) -> list[str]:
 
 def build_receipt(source: str, revised: str, protected: Iterable[str]) -> dict[str, object]:
     tokens = extract_tokens(source, protected)
-    missing = [token for token in tokens if token not in revised]
+    missing = []
+    # Revisions often preserve source order. Start at the previous match,
+    # then check earlier starts, including any that overlap the cursor.
+    cursor = 0
+    for token in tokens:
+        position = revised.find(token, cursor)
+        if position < 0 and cursor:
+            position = revised.find(token, 0, cursor + len(token) - 1)
+        if position < 0:
+            missing.append(token)
+        else:
+            cursor = position
     return {
         "schema_version": SCHEMA_VERSION,
         "verdict": "PASS" if not missing else "BLOCK",

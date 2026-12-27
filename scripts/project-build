@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import runpy
 import subprocess
 import sys
 from collections import Counter
@@ -10,6 +11,7 @@ from pathlib import Path
 
 QUEUE = Path(__file__).resolve().with_name("project-work")
 LIMIT = 1 << 20
+QUEUE_HEADER = b"#!/usr/bin/env python3\n# agent-plus: queue-v1\n"
 
 
 def unique(pairs):
@@ -20,9 +22,17 @@ def unique(pairs):
 
 
 def work(*args, plan=None, view=None):
+    source = None if plan is None else json.dumps(plan).encode()
+    if not QUEUE.is_file() or not os.access(QUEUE, os.X_OK):
+        raise ValueError("project-work must be an executable file beside project-build")
+    # Only the paired Python queue opts in. Never retry a failed claim via the legacy path.
+    with QUEUE.open("rb") as script:
+        paired = script.read(len(QUEUE_HEADER)) == QUEUE_HEADER
+    if paired:
+        return runpy.run_path(str(QUEUE))["queue_command"](args, source, view)
     result = subprocess.run([QUEUE, *args], check=False, stdout=subprocess.PIPE,
                             env=dict(os.environ, AGENT_PLUS_BUILD_VIEW=view) if view else None,
-                            input=None if plan is None else json.dumps(plan).encode())
+                            input=source)
     if result.returncode:
         raise SystemExit(result.returncode)
     return json.loads(result.stdout)

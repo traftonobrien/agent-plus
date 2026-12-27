@@ -43,7 +43,7 @@ The tool stores plans, reservations, fingerprints and summaries in the user's lo
 
 ## Controller builds
 
-The controller does the setup. In a new chat, follow the local route and handoff. Use `project-build resume` for a compact index of unfinished builds in this folder. It counts previously completed builds without checking their files. Check a known build with `project-build resume NAME` before reusing anything. For file conflicts and missing inputs use `project-build status NAME`.
+Keep `project-build` and `project-work` together. The matching pair runs each controller command in one Python process. Older queues still run separately. Both paths validate the expanded plan and use the same local reservations. A failed command never retries a claim automatically. In a new chat, follow the local route and handoff. Use `project-build resume` for a compact index of unfinished builds in this folder. It counts previously completed builds without checking their files. Check a known build with `project-build resume NAME` before reusing anything. For file conflicts and missing inputs use `project-build status NAME`.
 
 For example, a coach wants to compare pitchers even when one has no pitches. Trace the selection from the screen through the data query to the existing tests. Agree on what the query returns for an empty sample. One agent can build the view while another writes the fixture.
 

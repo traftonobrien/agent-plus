@@ -7,6 +7,7 @@ import hashlib
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/interface_consumer_guard.py"
@@ -72,6 +73,37 @@ class InterfaceConsumerGuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             guard.validate_receipt(_write_fixture(root), root=root)
+
+    def test_multiple_tokens_read_each_file_once_per_search(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = _write_fixture(root)
+            raw["interfaces"][0]["search_tokens"] = ["absent", "changed_shape"]
+            (root / "src/other.py").write_text("# unrelated")
+            with patch.object(guard, "_read_text", wraps=guard._read_text) as read:
+                guard.validate_receipt(raw, root=root)
+            # Definition validation and repository discovery are independent searches.
+            self.assertCountEqual(read.call_args_list, [
+                call(root / "src/interface.py"),
+                call(root / "src/interface.py"),
+                call(root / "src/runtime.py"),
+                call(root / "src/other.py"),
+                call(root / "tests/test_shape.py"),
+                call(root / guard.SMOKE_PATH),
+            ])
+
+    def test_empty_search_and_unreadable_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = _write_fixture(root)
+            (root / "src/other.py").write_bytes(b"\xff")
+            self.assertEqual(guard._discover(root, (Path("src"),), ()), set())
+            raw["interfaces"][0]["search_tokens"] = []
+            with self.assertRaisesRegex(guard.InterfaceConsumerGuardBlocked, "non-empty ordered list"):
+                guard.validate_receipt(raw, root=root)
+            raw["interfaces"][0]["search_tokens"] = ["absent", "changed_shape"]
+            with self.assertRaisesRegex(guard.InterfaceConsumerGuardBlocked, "cannot read searched file"):
+                guard.validate_receipt(raw, root=root)
 
     def test_undeclared_runtime_wrapper_blocks(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

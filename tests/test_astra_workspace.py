@@ -41,6 +41,34 @@ class StartupContextTests(unittest.TestCase):
         return subprocess.run([str(project / 'scripts/ai-context.sh'), *arguments], cwd=project.parent,
                               capture_output=True, text=True, timeout=3)
 
+    def test_empty_controls_never_emit_a_startup_packet(self) -> None:
+        for name in ('AGENTS.md', 'AI_AGENT_OUTPUT_POLICY.md', 'AI_WORKFLOW.md',
+                     'ESSENTIAL_WORK_PROTOCOL.md'):
+            for after_hook in (False, True):
+                for args in [(), ('--instructions-loaded',)]:
+                    with self.subTest(name=name, hook=after_hook, args=args), tempfile.TemporaryDirectory() as tmp:
+                        project = self.make_project(Path(tmp))
+                        if after_hook:
+                            hook = project / '.agent-plus/project-startup-check.sh'
+                            hook.write_text(f'#!/bin/sh\n: > {name}\n')
+                            hook.chmod(0o755)
+                        else:
+                            (project / name).write_text('  \n')
+                        result = self.run_context(project, *args)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(result.stdout, '')
+                        self.assertIn(name, result.stderr)
+
+    def test_failed_git_status_cannot_report_a_clean_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self.make_project(Path(tmp))
+            (project / '.git').write_text('gitdir: missing\n')
+            for args in [(), ('--instructions-loaded',)]:
+                result = self.run_context(project, *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, '')
+                self.assertIn('git status', result.stderr)
+
     def test_complete_current_files_and_explicit_procedure_references(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             project = self.make_project(Path(temporary))

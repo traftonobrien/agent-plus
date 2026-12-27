@@ -1,38 +1,32 @@
 # Agent+ Project Instructions
 
-This repository owns the public Agent+ baseball research framework. Use sanitized examples and synthetic tests. Never include private paths, raw data, secrets, transcripts, proprietary artifacts or unlicensed material.
+Keep this public framework synthetic. Exclude private data, paths, secrets, transcripts, proprietary and unlicensed material.
 
 ## Start here
 
-Run startup once. When the host has supplied this complete, current AGENTS.md, run `scripts/ai-context.sh --instructions-loaded`. Otherwise, including when unsure, run `scripts/ai-context.sh`. Read the exact active artifact named by hot memory. Follow the phase and dependencies in `.planning/STATE.md`. Retrieve history only for an evidence gap.
+Run startup once per session. Use `scripts/ai-context.sh --instructions-loaded` only with complete current instructions from the host. Otherwise run `scripts/ai-context.sh`. Read the named active artifact and follow `.planning/STATE.md`. Retrieve history only for evidence gaps.
 
-Apply the output policy automatically. `AI_AGENT_OUTPUT_POLICY.md`, `AI_WORKFLOW.md` and `ESSENTIAL_WORK_PROTOCOL.md` are binding. Read the protocol for implementation and verification, and the workflow before assigning models, formal chains, reviews or unattended execution. Use a matching installed skill automatically. Missing skills never waive controls.
+Apply the output policy automatically. `AI_AGENT_OUTPUT_POLICY.md`, `AI_WORKFLOW.md` and `ESSENTIAL_WORK_PROTOCOL.md` bind every task. Read the protocol for implementation and verification, the workflow before delegation, formal chains, reviews or unattended runs. Use matching skills automatically. Missing skills never waive controls.
 
 ## Task applicability
 
-Think deeply. Be ambitious about the requested outcome. Save time by reusing verified work, resolving routine details and checking the result end to end. Speed and quality aspirations are not quotas.
+Follow the current request. Apply a hold only to its stated scope. Publishing a release and installing it in workspaces are separate actions. Keep other approved work moving unless the owner stops it. Explain or plan when asked. A stated future step alone grants no authority. Explicit requests authorize necessary steps, including sending or publishing with clear target and content. Preserve approvals within scope and bound run controls. Use applicable standing source grants. Inspect authorized rows and do not invent a metadata-only restriction. Check accessible evidence first. Resolve reversible details yourself. Prepare what you can before asking for missing authority or consequential decisions.
 
-- Follow the current request within platform rules. Explain or plan when asked. An explicit request to act covers the named action and necessary routine steps, including sending or publishing when target and content are clear. A stated future step alone grants nothing. Treat follow-ups as steering unless they replace the task.
-- Carry existing permissions within scope. Use applicable standing source grants. Inspect authorized rows and do not invent a metadata-only restriction. Preserve bound run controls. Check accessible evidence before asking. Choose reversible defaults for immaterial gaps and prepare what you can before requesting a consequential decision or missing authority.
-- **Ordinary work.** Use the [build brief](ESSENTIAL_WORK_PROTOCOL.md#ordinary-builds) when useful. Complete the request through its focused check. Fix routine defects in place. No extra form, worker or approval is required.
-- **Formal work.** Use the essential task packet and registered boundary for shared controls or interfaces, substantive engineering, scientific work and promotion. Require a research contract before substantive research analysis. Preserve specific authority and first-error stops for scientific, live, destructive, irreversible and release work.
-- Apply the single eligible evaluator correction only within its limits. A reviewer BLOCK ends that chain. Follow [engineering closure](AI_WORKFLOW.md#engineering-closure-and-review) for subsequent work. After two failures at an interface simplify under the ledger rules.
+- **Ordinary work.** Complete and check the request. Fix routine defects directly. No extra approval, worker or form. Optional [build brief](ESSENTIAL_WORK_PROTOCOL.md#ordinary-builds).
+- **Formal work.** Shared controls or interfaces, substantive engineering, science and promotion need a task packet and registered boundary. Require a research contract before substantive research analysis. Preserve specific authority and first-error stops for science, live, destructive, irreversible and release work.
+- Allow only the eligible single evaluator correction. Reviewer BLOCK ends the chain. Follow [engineering closure](AI_WORKFLOW.md#engineering-closure-and-review). After two failures at one interface, simplify under ledger rules.
 
-User instructions outrank skill defaults. If a skill forces a pause, cite its file, quote the rule and explain why.
+User instructions outrank skill defaults. For a skill pause, cite its file, quote the rule and explain why.
 
 ## Context and model routing
 
-Keep the selected controller and effort. Follow [direct model delegation](AI_WORKFLOW.md#direct-model-delegation) for builds and research. Select one session mode and honor its limits. Verify counts, schemas, hashes, tests and metrics deterministically. Separate making, evaluation, independent verification and human decisions. Accept PASS, NULL and BLOCK. Keep claims within the evidence.
+Keep the selected controller and effort. Follow [direct model delegation](AI_WORKFLOW.md#direct-model-delegation) in one session mode and honor its limits. Check counts, schemas, hashes, tests and metrics deterministically. Separate making, evaluation, independent verification and human decisions. Accept PASS, NULL and BLOCK. Limit claims to evidence.
 
-For formal reviews cover the whole reachable defect class. Validate packets with `scripts/anti_loop_guard.py` and `.agent-plus/engineering-boundaries.json` before promotion. Keep successful recovery interfaces closed. For authorized multi-stage chains validate `.agent-plus/active-chain.json` before each stage and closeout. Reference live authority without copying values, schemas, thresholds or artifact identities. Unattended runs use one authorized launch, process-written evidence, zero AI polling and one result check on return.
+Review the reachable defect class. Validate packets with `scripts/anti_loop_guard.py` and `.agent-plus/engineering-boundaries.json` before promotion. Keep successful recovery interfaces closed. Validate `.agent-plus/active-chain.json` before each authorized chain stage and closeout. Reference live authority without copying values, schemas, thresholds or artifact identities. Unattended runs use one authorized launch, process-written evidence, zero AI polling and one result check on return.
 
 ## Context layers
 
-Use project memory for verified state, the task handoff for restart details and the Brain for curated knowledge. Claude uses `CLAUDE.md`. Avoid reloading unchanged records.
-
-## Output
-
-Lead with the practical result. Follow `AI_AGENT_OUTPUT_POLICY.md`.
+Lead with the result. Use project memory for verified state, handoffs for restart details, Brain for curated knowledge and `CLAUDE.md` for Claude. Reuse unchanged context.
 
 ## Closeout
 

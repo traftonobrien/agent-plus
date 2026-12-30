@@ -220,7 +220,13 @@ A failed or missing result does not grant another launch. The workflow's [capaci
 
 ## Evidence reuse
 
-Reuse evidence while its claim, implementation, inputs, environment, and acceptance contract remain unchanged. New session context does not invalidate evidence.
+Before repeating a check, identify the decision it supports. Reuse a recorded pass when its claim, implementation, dependencies, inputs, environment, policy and acceptance criteria still match. A new chat alone changes none of these. An unchanged filename or timestamp alone proves nothing.
+
+- If a required suite already covers a focused check under the same conditions, use its named result. Keep focused checks that test a different behavior or give useful feedback before an expensive run.
+- After a correction, rerun the failed case and affected callers. Keep unrelated passing evidence. When several checks need the same rehearsal, run it once per action only if it reports each result separately and preserves required isolation.
+- Repeat mandatory fresh checks for each applicable action. Never carry approval across revisions or actions. Missing, failed or interrupted observations cannot count as passes. Follow existing retry and stop rules.
+
+In the existing handoff, cite the evidence reused and the change that required a rerun. Do not create a separate tracking system.
 
 Live policy, contracts, code, and deterministic evidence outrank memory, planning state, the Brain,
 and transcripts. These context layers route work but do not grant authority. Reference live

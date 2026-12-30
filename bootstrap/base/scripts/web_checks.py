@@ -82,10 +82,11 @@ def controls(root):
     policy = json.loads(config, object_pairs_hook=unique)
     require(
         isinstance(policy, dict)
-        and set(policy) == {"payments", "dependencies"}
+        and set(policy) in ({"payments", "dependencies"}, {"payments", "dependencies", "combined"})
+        and type(policy.get("combined", False)) is bool
         and type(policy["payments"]) is bool
         and policy["dependencies"] in ("npm", "project", "none"),
-        "Set payments and dependencies in web.json.",
+        "Set payments and dependencies in web.json. Optional combined must be boolean.",
     )
     key = hashlib.sha256(config + b"\0" + tests).hexdigest()
     return policy, tests, key
@@ -211,8 +212,13 @@ def exercise(site, policy, tests, paths):
         )
     else:
         checks["dependencies"] = {"dependencies"}
-    evidence = {}
-    for name, required in checks.items():
+    # Only a trusted driver with one complete rehearsal can share these observations.
+    runs = checks
+    if policy.get("combined"):
+        runs = {"permissions-readiness": checks["permissions"] | checks["readiness"]}
+        if "dependencies" in checks:
+            runs["dependencies"] = checks["dependencies"]
+    for name, required in runs.items():
         # Feed the pinned bytes anew. No shared driver file or previous group's scratch files.
         with tempfile.TemporaryDirectory() as scratch:
             folder = Path(scratch).resolve()
@@ -226,11 +232,11 @@ def exercise(site, policy, tests, paths):
             )
         require(
             isinstance(data, dict)
-            and required <= data.keys()
+            and (data.keys() == required if name == "permissions-readiness" else required <= data.keys())
             and all(x is True for x in data.values()),
             f"Missing or failed {name} checks.",
         )
-        evidence[name] = sorted(required)
+    evidence = {name: sorted(required) for name, required in checks.items()}
     return {"checks": evidence, "dependency_scan": mode}
 
 

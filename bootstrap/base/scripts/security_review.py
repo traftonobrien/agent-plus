@@ -193,7 +193,7 @@ def final_only_candidate(cfg, repo, files, commits, start, risk):
         r"README[.]md|docs/(?:[\w-]+/)*[\w-]+[.](?:md|txt)|(?:[\w-]+/)*[\w-]+[.]module[.]css", name
     ):
         return False
-    if re.search(r"agent|claude|policy|rules|workflow|security|permission|template|generated|vendor", name, re.I):
+    if re.search(r"agent|claude|policy|rules|workflow|security|permission|template|generated|vendor", name, re.IGNORECASE):
         return False
     # Bind each edit to its single parent. Git adds summary rows for
     # creations, deletions and mode changes. Binary rows have no line counts.

@@ -149,16 +149,23 @@ def readiness(db: sqlite3.Connection, scratch: Path) -> dict[str, bool]:
     return dict.fromkeys(("auth", "api", "backup", "restore", "payments"), True)
 
 
+def run_group(group: str) -> dict[str, bool]:
+    with TemporaryDirectory(prefix="agent-plus-web-example-") as temp:
+        scratch = Path(temp).resolve()
+        with closing(sqlite3.connect(scratch / "fixture.sqlite")) as db:
+            create_fixture(db)
+            return permissions(db) if group == "permissions" else readiness(db, scratch)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=("permissions", "readiness"))
+    parser.add_argument("check", choices=("permissions", "readiness", "permissions-readiness"))
     args = parser.parse_args()
     try:
-        with TemporaryDirectory(prefix="agent-plus-web-example-") as temp:
-            scratch = Path(temp).resolve()
-            with closing(sqlite3.connect(scratch / "fixture.sqlite")) as db:
-                create_fixture(db)
-                result = permissions(db) if args.check == "permissions" else readiness(db, scratch)
+        if args.check == "permissions-readiness":
+            result = run_group("permissions") | run_group("readiness")
+        else:
+            result = run_group(args.check)
     except (ValueError, sqlite3.Error, OSError) as error:
         print(error, file=sys.stderr)
         return 1

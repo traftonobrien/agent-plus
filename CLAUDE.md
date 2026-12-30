@@ -16,8 +16,9 @@ Apply `AI_AGENT_OUTPUT_POLICY.md` automatically. An external output-style plugin
   count, or owner authorization.
 - Follow [direct model delegation](AI_WORKFLOW.md#direct-model-delegation) and the engineering stages
   in that workflow. Keep deterministic evaluation, fresh verification and controller synthesis separate.
-  Use the formal evaluator small-correction rule where eligible; otherwise stop on `BLOCK`. Follow
-  [engineering closure](AI_WORKFLOW.md#engineering-closure-and-review) after a reviewer `BLOCK`.
+  Use the formal evaluator small-correction rule only when eligible. A reviewer `BLOCK` ends the chain.
+  A separate local repair requires an applicable owner grant and
+  [engineering closure](AI_WORKFLOW.md#engineering-closure-and-review).
 - Stop after two failed attempts and write a `BLOCK` with the missing evidence.
 
 ## Output boundary

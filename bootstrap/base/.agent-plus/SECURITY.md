@@ -36,17 +36,25 @@ If scope grows, stop and obtain planning review before proceeding. Recheck the a
 For each site or API, the controller prepares the two project files below before the first build. Reuse real site tests. Check the resulting permissions and stored state with disposable accounts and a test database. Never use real customer records, production services or payment credentials.
 
 1. In `.agent-plus/web.json`, set `{"payments":true,"dependencies":"project"}`. Set payments to false only if the project has no payments. Payment-related filenames still require that test.
-2. Write the project’s trusted `.agent-plus/web_tests.py`. It receives one test group as its first argument. Its working directory contains the exact tracked files at HEAD. Use a clean local environment or disposable runner. Test the actual application. Each group gets fresh files and a fresh home directory. Python reads the approved driver from standard input. Use the working directory for paths. These copies do not isolate processes with the same user ID. Treat incoming files as data. If tests must run untrusted code, use a separate disposable sandbox without host mounts, credentials or access to the driver. Stop if unavailable.
+2. Write the project’s trusted `.agent-plus/web_tests.py`. It receives one test group as its first argument. Its working directory contains the exact tracked files at HEAD. Use a clean local environment or disposable runner. Test the actual application. Each invocation gets fresh files and a fresh home directory. Python reads the approved driver from standard input. Use the working directory for paths. These copies do not isolate processes with the same user ID. Treat incoming files as data. If tests must run untrusted code, use a separate disposable sandbox without host mounts, credentials or access to the driver. Stop if unavailable.
 3. Inspect both files and run `python3 -I -B scripts/security_review.py web-policy`. After verifying the exact files and permitted services, run `python3 -I -B scripts/security_review.py web-register DIGEST` with that fingerprint. Repeat only for changed controls or a new checkout. Never register incoming changes automatically.
 4. At each clean committed checkpoint on a feature branch, run `python3 -I -B scripts/security_review.py web`. Fix failed checks before preparing a review. The controller also runs the site's ordinary tests while editing.
 
-The driver prints a JSON object for each group. Use each check ID as a key with literal true only for a passing observation. Exit nonzero for missing, skipped or failed tests. Never print private data. Each group has 120 seconds.
+The driver prints a JSON object for each group. Use each check ID as a key with literal true only for a passing observation. Exit nonzero for missing, skipped or failed tests. Never print private data. Each invocation has 120 seconds.
 
 | Group | Required observations |
 | --- | --- |
 | permissions | owner can use the intended record. other, anonymous and revoked sessions are denied. write verifies stored effects of allowed and denied writes. |
 | readiness | auth checks sessions. api checks allowed fields and failure responses. backup and restore compare recovered data. payments checks retries and duplicate delivery when applicable. |
 | dependencies | With project mode, run a maintained vulnerability scanner over every relevant manifest and lockfile. Return dependencies only after a clean scan. |
+
+**One rehearsal per action.** When two groups already run the same complete rehearsal, use one result for both. Keep separate runs when either group depends on a fresh process, checkout or environment. Always isolate dependency checks.
+
+1. Compare both groups on the same disposable revision. Verify equivalent coverage, failure behavior and independent fixture state.
+2. Set `"combined": true` in the trusted web.json and support the `permissions-readiness` argument. Return exactly the union of both groups’ required IDs, including payments when applicable. Run the shared work once. The runner still records two distinct groups.
+3. Review and register the changed controls. On failure stop the action. A retry, preparation or delivery check starts a new rehearsal. Never transfer a prior result to another action.
+
+Existing drivers keep separate invocations unless their project enables this mode. For an upgrade, check the actual driver for duplicate work and migrate eligible pairs. Preserve independent checks otherwise.
 
 Use npm mode only for one root package.json and a version 2 or 3 package-lock.json with approved public registry access. [npm audit](https://docs.npmjs.com/cli/v11/commands/npm-audit/) sends dependency information to the registry. Use project mode for private or mixed stacks and none only for sites with no dependencies. Standard tools must be available on the runner. Use an approved absolute path for any additional driver tool.
 

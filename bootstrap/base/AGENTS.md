@@ -25,7 +25,7 @@ Follow the current request. Apply a hold only to its stated scope. Publishing a 
 
 - **Ordinary work.** Complete and check the request. Fix routine defects directly. Keep applicable independent software review. Ordinary work adds no further approval, worker or form. Optional [build brief](ESSENTIAL_WORK_PROTOCOL.md#ordinary-builds).
 - **Formal work.** Shared controls or interfaces, substantive engineering, science and promotion need a task packet and registered boundary. Require a research contract before substantive research analysis. Preserve specific authority and first-error stops for science, live, destructive, irreversible and release work.
-- Allow only the eligible single evaluator correction. Reviewer BLOCK ends the chain. Follow [engineering closure](AI_WORKFLOW.md#engineering-closure-and-review). After two failures at one interface, simplify under ledger rules.
+- Use the single evaluator correction only when eligible. Reviewer BLOCK ends the chain. A separate local repair requires an applicable owner grant and [engineering closure](AI_WORKFLOW.md#engineering-closure-and-review). After two failures at one interface, simplify under ledger rules.
 
 User instructions outrank skill defaults. For a skill pause, cite its file, quote the rule and explain why.
 

@@ -906,6 +906,26 @@ raise SystemExit(guard.main(sys.argv[2:]))
             self.assertTrue(output["closeout_receipt"]["closeout_mode"])
             self.assertEqual(output["block_count"], 1)
 
+    def test_review_history_survives_repair_and_new_packet_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ledger.json"
+            path.write_text(json.dumps(ledger()))
+            review = path.with_name("review.json")
+            for number in (1, 2):
+                review.write_text(json.dumps(packet(packet_id=f"REVIEW-00{number}")))
+                result = self.run_guard("--ledger", str(path), "--packet", str(review),
+                                        "--record-block", "--require-complete-engineering-review")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(json.loads(result.stdout)["block_count"], number)
+                history = load_ledger(path)
+                if number == 1:
+                    repair = packet(packet_type="task", packet_id="REPAIR-001")
+                    self.assertEqual(validate_packet(repair, history)["block_count"], 1)
+            self.assert_code("E_THIRD_LOCAL_REPAIR", lambda: validate_packet(
+                packet(packet_type="task", packet_id="DIFFERENT-ID"), load_ledger(path)))
+            saved = json.loads(path.read_text())["boundaries"]["TEST_INTERFACE"]["failure_classes"]
+            self.assertEqual(set(saved["root-binding"]["recorded_blocks"]), {"REVIEW-001", "REVIEW-002"})
+
 
 class BootstrapTests(GuardTestCase):
     def test_bootstrap_copies_guard_controls(self) -> None:

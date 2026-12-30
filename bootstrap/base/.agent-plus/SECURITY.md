@@ -124,7 +124,7 @@ Copy review_id and full head unchanged. Include all ten keys, even when a list i
 | findings | Array of strings. Each string describes an unresolved issue with its requirement, location, evidence, consequence and retest. Required for HOLD and BLOCK. Empty for passes. |
 | follow_up | Array of strings. Each string names a nonblocking action, owner and target for PASS WITH NOTES. Empty for PASS. |
 
-The controller checks coverage and substance independently. Record the original response unchanged. Reject mismatches. Never repair the reviewer's answer. Only check returning zero for PASS or PASS WITH NOTES satisfies the local gate. HOLD and BLOCK return 1. Invalid, stale or pending state returns 2. Every error stops progression. Immediately prepare a replacement when a new issue invalidates a pass. Preserve any formal stop even after a new request.
+The controller checks coverage and substance independently. Record the original response unchanged. Reject mismatches. Never repair the reviewer's answer. Only check returning zero for PASS or PASS WITH NOTES satisfies the local gate. HOLD and BLOCK return 1. Invalid, stale or pending state returns 2. Every error stops progression. When a new issue invalidates a pass, resolve it before preparing a replacement. After a reviewer BLOCK, follow [engineering closure](../AI_WORKFLOW.md#engineering-closure-and-review). Preserve every formal stop. A repair needs a new request and fresh review.
 
 ## Before every delivery action
 

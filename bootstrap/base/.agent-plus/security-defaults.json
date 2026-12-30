@@ -14,6 +14,7 @@
     "DELIVERY": "Inspect dependency origin, build privileges, generated files and delivery settings.",
     "REPLAY": "Repeat a sensitive operation and verify the intended effect occurs only once."
   },
+  "final_only_paths": [],
   "required": ["CHANGE"],
   "rules": [
     ["HIGH", "auth|access|permission|session|password|token|login|sign.in|identity", ["DENY"]],

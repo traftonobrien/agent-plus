@@ -77,7 +77,8 @@ class SecurityLifecycleTests(unittest.TestCase):
         for name in ("AGENTS.md", "CLAUDE.md"):
             instructions = (base / name).read_text()
             self.assertIn("automatically dispatch agent-plus-security", instructions)
-            self.assertIn(".agent-plus/SECURITY.md", instructions)
+            self.assertIn("`Before the first edit` section in `.agent-plus/SECURITY.md`", instructions)
+            self.assertIn("fresh independent final", instructions)
             self.assertIn("scripts/security_review.py check", instructions)
         codex = (base / ".codex/agents/agent-plus-security.toml").read_text()
         claude = (base / ".claude/agents/agent-plus-security.md").read_text()

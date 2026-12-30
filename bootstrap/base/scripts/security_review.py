@@ -142,6 +142,8 @@ def settings():
             "Invalid risk or case group.",
         )
         re.compile(pattern, re.IGNORECASE)
+    paths = cfg["final_only_paths"]
+    require(paths == [] or strings(paths), "Use a list of approved static files.")
     for name in cfg["guides"]:
         inputs[name] = read(project_path(name))
     repo = project_path(cfg["repository"])
@@ -180,6 +182,35 @@ def git(repo, *args, stdin=None):
     )
     require(result.returncode == 0, "Cannot verify local Git history, checkout or base.")
     return result.stdout.decode().rstrip("\n")
+
+
+def final_only_candidate(cfg, repo, files, commits, start, risk):
+    # This only establishes eligibility for review. The reviewer judges meaning and effects.
+    if risk or len(files) != 1 or files[0] not in cfg["final_only_paths"]:
+        return False
+    name = files[0]
+    if name in cfg["guides"] or not re.fullmatch(
+        r"README[.]md|docs/(?:[\w-]+/)*[\w-]+[.](?:md|txt)|(?:[\w-]+/)*[\w-]+[.]module[.]css", name
+    ):
+        return False
+    if re.search(r"agent|claude|policy|rules|workflow|security|permission|template|generated|vendor", name, re.I):
+        return False
+    # Bind each edit to its single parent. Git adds summary rows for
+    # creations, deletions and mode changes. Binary rows have no line counts.
+    rows = git(
+        repo, "diff-tree", "--stdin", "--root", "-r", "-m", "--format=%H:%P",
+        "--no-renames", "--no-ext-diff", "--no-textconv", "--numstat", "--summary",
+        stdin=("\n".join(commits) + "\n").encode(),
+    ).splitlines()
+    expected = []
+    parent = start
+    for commit in commits:
+        expected.extend([f"{commit}:{parent}", f"1\t1\t{name}"])
+        parent = commit
+    return (
+        [row for row in rows if row] == expected
+        and git(repo, "ls-tree", commits[-1], "--", name).startswith("100644 blob ")
+    )
 
 
 def snapshot(config):
@@ -245,6 +276,7 @@ def snapshot(config):
         "files": files,
         "commits": commits,
         "minimum_risk": RISKS[risk],
+        "final_only_candidate": final_only_candidate(cfg, repo, files, commits, start, risk),
         "required_groups": groups,
         "policy": policy,
         "validator": digest(read(Path(__file__).resolve())),
@@ -266,7 +298,10 @@ def validate_brief(brief, state):
     )
     require(strings(brief["makers"]), "List all maker and repair sessions.")
     makers = set(map(identity, brief["makers"]))
-    require(identity(brief["planner"]) not in makers, "Use a separate planning reviewer.")
+    if brief["planner"] is None:
+        require(state["final_only_candidate"], "Planning required. Reassess scope before continuing.")
+    else:
+        require(identity(brief["planner"]) not in makers, "Use a separate planning reviewer.")
     changes = brief["changes"]
     require(
         isinstance(changes, dict)
@@ -281,7 +316,9 @@ def validate(data, request, reviewer, catalog):
     require(all(encode(data[k]) == encode(v) for k, v in request.items()), "Request mismatch.")
     brief = request["brief"]
     require(data["maker"] == brief["makers"][0] and text(data["summary"]), "Identify maker and result.")
-    excluded = {*map(identity, brief["makers"]), identity(brief["planner"])}
+    excluded = set(map(identity, brief["makers"]))
+    if brief["planner"] is not None:
+        excluded.add(identity(brief["planner"]))
     require(
         identity(reviewer) not in excluded and reviewer == data["reviewer"], "Independent dispatch required."
     )
@@ -303,6 +340,7 @@ def validate(data, request, reviewer, catalog):
         require(row["result"] in ("PASS", "FAIL", "SKIP", "PENDING"), "Unknown case result.")
         require(verdict not in ALLOW or row["result"] == "PASS", "Incomplete evidence.")
     if verdict in ALLOW:
+        require(brief["planner"] is not None or risk == "LOW", "Risk increased. Obtain planning review.")
         require(brief["skipped"] == "none", "Resolve skipped checks.")
         require(not data["findings"], "Unresolved findings cannot pass.")
         require(bool(data["follow_up"]) == (verdict == "PASS WITH NOTES"), "Check nonblocking notes.")
@@ -333,7 +371,6 @@ def current(archive, *, replacing=False):
 
 
 def prepare(archive, state, brief):
-    validate_brief(brief, state)
     key = uuid.uuid4().hex
     folder = archive / key
     folder.mkdir()
@@ -394,6 +431,9 @@ def run(args):
             print("Web tests registered for this checkout.")
             return 0
         state = snapshot(config)
+        if args.action == "prepare":
+            brief = parse(raw)
+            validate_brief(brief, state)
         if args.action in ("prepare", "check", "web"):
             result = web["check"](repo, state["base"], local=True, approval=approval)
             if args.action == "web":
@@ -405,7 +445,7 @@ def run(args):
                 require(result["head"] == state["head"], "Web checks ran on a different revision.")
                 state["web"] = result
         if args.action == "prepare":
-            request = prepare(archive, state, parse(raw))
+            request = prepare(archive, state, brief)
         folder, request = current(archive)
         if args.action == "record" and "web" in request:
             state["web"] = request["web"]
@@ -414,6 +454,8 @@ def run(args):
         )
         require(encode(request) == encode(expected), "Stale review. Prepare again.")
         validate_brief(request["brief"], state)
+        if args.action == "check" and args.operation == "incoming":
+            require(request["brief"]["planner"] is not None, "Incoming work requires planning review.")
         if args.action == "record":
             report(raw, request, args.reviewer, cfg["catalog"])
             # Reserve a fresh session once per worktree, including after a negative verdict.

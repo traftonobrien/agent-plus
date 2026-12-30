@@ -4,7 +4,7 @@
 
 For interface work, including screenshots, copy, reports and visible data states, automatically follow [Interface work](AI_WORKFLOW.md#interface-work) and the owning project's local UI skill. Keep its optional `.agent-plus/UI.md` local. Skip this route for backend-only work.
 
-For every software change, including docs, styles, tests, configuration and incoming or amended PRs, follow the independent review protocol in `.agent-plus/SECURITY.md`. Read local lessons and automatically dispatch agent-plus-security for planning before edits and a fresh independent final review after testing. If the role is unavailable, dispatch a fresh read-only subagent in this chat with the same brief. No local AI client is required. HOLD without independence or evidence. Require a current successful scripts/security_review.py check immediately before PR preparation, every push, opening, updating or recommending a PR. Preserve stricter stops and separate approval. Ordinary conversation needs no dispatch.
+For software changes, use the `Before the first edit` section in `.agent-plus/SECURITY.md` before edits. Follow local rules and automatically dispatch agent-plus-security for required planning and a fresh independent final. Require a current successful scripts/security_review.py check before each delivery action. Preserve stricter stops and separate approval. Ordinary conversation needs no dispatch.
 
 For a site or API, set up the web checks in `.agent-plus/SECURITY.md` before the first build. Run them at each committed checkpoint and before delivery. Never replace the site's own tests with a sample.
 
@@ -25,7 +25,7 @@ Follow the current request. Apply a hold only to its stated scope. Publishing a 
 
 - **Ordinary work.** Complete and check the request. Fix routine defects directly. Keep applicable independent software review. Ordinary work adds no further approval, worker or form. Optional [build brief](ESSENTIAL_WORK_PROTOCOL.md#ordinary-builds).
 - **Formal work.** Shared controls or interfaces, substantive engineering, science and promotion need a task packet and registered boundary. Require a research contract before substantive research analysis. Preserve specific authority and first-error stops for science, live, destructive, irreversible and release work.
-- Allow only the eligible single evaluator correction. Reviewer BLOCK ends the chain. Follow [engineering closure](AI_WORKFLOW.md#engineering-closure-and-review). After two failures at one interface, simplify under ledger rules.
+- Use the single evaluator correction only when eligible. Reviewer BLOCK ends the chain. A separate local repair requires an applicable owner grant and [engineering closure](AI_WORKFLOW.md#engineering-closure-and-review). After two failures at one interface, simplify under ledger rules.
 
 User instructions outrank skill defaults. For a skill pause, cite its file, quote the rule and explain why.
 

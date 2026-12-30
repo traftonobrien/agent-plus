@@ -119,6 +119,81 @@ class WebChecks(unittest.TestCase):
         self.register()
         self.cli("check", "open", ok=False)
 
+    def test_one_rehearsal_per_action_and_fresh_retry(self):
+        calls = self.home / "calls"
+        self.driver.write_text(
+            f"import sys\nwith open({str(calls)!r}, 'a') as log: print(sys.argv[1], file=log)\n"
+            + self.driver.read_text()
+        )
+        self.register()
+        separate = json.loads(self.cli("web"))
+        self.assertEqual(calls.read_text().splitlines(), ["permissions", "readiness"])
+        self.policy.write_text('{"payments":true,"dependencies":"none","combined":true}')
+        self.cli("web", ok=False)  # Existing approval cannot cover changed controls.
+        self.register()
+        req = json.loads(self.cli("prepare", data=self.brief()))
+        self.assertEqual(req["web"]["checks"], separate["checks"])
+        self.assertNotEqual(req["web"]["policy"], separate["policy"])
+        req.update(
+            maker="author", reviewer="independent", risk="MODERATE", verdict="PASS",
+            summary="Reviewed", findings=[], follow_up=[],
+            evidence=[{"case": c, "result": "PASS", "detail": "Checked"} for c in ("CHANGE", "NORMAL")],
+        )
+        self.cli("record", "independent", data=req)
+        for operation in ("prepare-pr", "push", "open"):
+            self.cli("check", operation)
+        self.assertEqual(calls.read_text().splitlines()[2:], ["permissions-readiness"] * 4)
+        hosted = json.loads(self.cli(ci=True))
+        self.assertEqual(hosted["checks"], separate["checks"])
+        self.assertEqual(calls.read_text().splitlines()[2:], ["permissions-readiness"] * 5)
+
+    def test_combined_needs_all_and_only_current_observations(self):
+        self.policy.write_text('{"payments":false,"dependencies":"none","combined":true}')
+        complete = dict.fromkeys(["owner", "other", "anonymous", "revoked", "write", "auth", "api", "backup", "restore"], True)
+        def reply(data):
+            self.driver.write_text(f"print({json.dumps(data)!r})")
+        reply(complete)
+        self.cli(ci=True)
+        for dirty in ({**complete, "owner": False}, {**complete, "restore": 1},
+                      {**complete, "extra": True}, {}, [complete]):
+            reply(dirty)
+            self.cli(ci=True, ok=False)
+        self.add("payments.txt", "Fictional orders")
+        reply(complete)
+        self.cli(ci=True, ok=False)
+        reply({**complete, "payments": True})
+        self.cli(ci=True)
+
+    def test_combined_keeps_dependencies_separate_and_retries_from_scratch(self):
+        self.policy.write_text('{"payments":true,"dependencies":"project","combined":true}')
+        calls = self.home / "calls"
+        self.driver.write_text(
+            "import sys, pathlib, json\n"
+            f"calls = pathlib.Path({str(calls)!r})\n"
+            "name = sys.argv[1]\n"
+            "with calls.open('a') as log: print(name, file=log)\n"
+            "if name == 'dependencies':\n"
+            "    assert not pathlib.Path('scratch').exists()\n"
+            "    print(json.dumps({'dependencies': len(calls.read_text().splitlines()) > 2}))\n"
+            "    sys.exit()\n"
+            "pathlib.Path('scratch').touch(exist_ok=False)\n"
+            + self.driver.read_text()
+        )
+        self.register()
+        self.cli("web", ok=False)
+        result = json.loads(self.cli("web"))
+        self.assertEqual(result["checks"]["dependencies"], ["dependencies"])
+        self.assertEqual(calls.read_text().splitlines(), ["permissions-readiness", "dependencies"] * 2)
+
+    def test_combined_requires_boolean_and_no_fallback_on_driver_failure(self):
+        self.policy.write_text('{"payments":true,"dependencies":"none","combined":1}')
+        self.cli("web-policy", ok=False)
+        self.policy.write_text('{"payments":true,"dependencies":"none","combined":true}')
+        self.driver.write_text("import sys\nif sys.argv[1] == 'permissions-readiness': sys.exit(1)\n"
+                               + self.driver.read_text())
+        self.register()
+        self.cli("web", ok=False)
+
     def test_new_site_missing_controls(self):
         self.driver.unlink()
         self.policy.unlink()

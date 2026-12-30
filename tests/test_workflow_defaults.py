@@ -63,6 +63,19 @@ class WorkflowDefaultTests(unittest.TestCase):
             ("Primarily visual browser inspection", "gpt-6.1-terra", "medium"),
         ])
 
+    def test_engineering_repair_is_owner_scoped_and_preserves_independent_review(self) -> None:
+        for root in (ROOT, ROOT / "bootstrap/base"):
+            workflow = (root / "AI_WORKFLOW.md").read_text()
+            rule = workflow.split("### Automatic engineering correction", 1)[1].split("\n### ", 1)[0]
+            for phrase in ("explicit standing owner instruction", "in force before review",
+                           "first recorded reviewer BLOCK", "mixed or ambiguous",
+                           "separately admitted repair", "share one allowance",
+                           "fresh independent PASS", "Never change the rules judging the repair",
+                           "Repair never clears a delivery gate"):
+                self.assertIn(phrase, " ".join(rule.split()))
+        protocol = (ROOT / "bootstrap/base/.agent-plus/SECURITY.md").read_text()
+        self.assertIn("../AI_WORKFLOW.md#engineering-closure-and-review", protocol)
+
     def test_documentation_correction_requires_separate_owner_authority(self) -> None:
         workflow = (ROOT / "AI_WORKFLOW.md").read_text()
         section = workflow.split("### Mechanical documentation correction", 1)[1].split("\n### ", 1)[0]

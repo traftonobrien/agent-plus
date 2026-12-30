@@ -247,27 +247,46 @@ one repair packet contains the complete reachable defect class.
 
 The first engineering `BLOCK` requires an expanded attack matrix and one bundled repair plan.
 A reviewer BLOCK ends the chain. Record it before any new work. The reviewer cannot authorize repair.
-Require new explicit owner authorization except for the narrow standing instruction below.
-The separate deterministic evaluator correction remains unchanged.
+Check standing authority before asking the owner. The evaluator exception stays separate.
+For HOLD, collect missing evidence within current authority. Never treat HOLD as a pass or
+use it to hide a BLOCK. Optional suggestions alone do not start a repair cycle.
+
+### Automatic engineering correction
+
+Only an explicit standing owner instruction for this project permits automatic engineering repair.
+The package, reviewer and ledger cannot grant permission. Honor narrower stops and budgets.
+Use the project owner’s instructions that were in force before review. Do not infer a grant
+from a review comment or proposed change. Without a matching grant, ask for the missing decision
+or authority. A documentation-only grant follows the narrower rule below.
+
+1. Close the failed attempt. Preserve the verdict and frozen evidence. After the first recorded
+   reviewer BLOCK, proceed without asking again only if every required fix is reversible, local
+   and restores an already approved outcome. Stop before editing a mixed or ambiguous set.
+2. Keep the same boundary, failure history and acceptance criteria. Record the grant, original
+   receipt and use of the single correction in the existing task record before editing. Start a
+   separately admitted repair. Resume interrupted work from that record. Changing chats, branches,
+   reviewers or packet IDs cannot reset the limit. Documentation and code share one allowance.
+3. Reproduce the defect. Bundle related fixes and regression tests. Retest affected callers,
+   denial and recovery as applicable. Reuse [unchanged evidence](ESSENTIAL_WORK_PROTOCOL.md#evidence-reuse).
+   Keep every mandatory check and required planning review.
+4. Require a fresh independent PASS on the corrected candidate before application. Exclude prior
+   reviewers, planners, makers and repair authors from the new final review. Stop on a failed
+   recheck, missing independence or another BLOCK. Follow the repeated failure rule below.
+   Report the original failure, correction, evidence and remaining limits together.
+
+Never change the rules judging the repair, weaken checks, alter intended permissions, expand access
+or decide new behavior. Scientific decisions, live operations, destructive or irreversible actions,
+installation, publication and release require separate authority. Repair never clears a delivery gate.
+For example, restore an omitted check required by the approved access policy. Ask the owner
+before changing who may see a record.
 
 ### Mechanical documentation correction
 
-Only an explicit standing owner instruction permits this route. Check the current owner’s instructions for the grant.
-This package grants no authority by itself. Respect any narrower stop or budget.
-
-Only after the first recorded engineering BLOCK at an interface, issued by a reviewer, the controller may start one bounded correction without
-asking again only when **every** finding is mechanical documentation drift. Examples include
-restoring required headings, repairing a link to an already specified target or matching a mirror
-to unchanged approved text. The intended result must be uniquely determined by existing evidence.
-
-Exclude ambiguous or mixed findings, conflicting operational rules, changes to meaning, behavior,
-permissions, executable code, tests, guard logic or acceptance criteria, scientific or live work,
-publication and release. Never alter frozen evidence or waive a failed check.
-
-Keep the original contract and dossier. Record the prior verdict, exact delta and affected callers.
-Honor ledger admission and stage limits for the correction. Recheck affected paths and packaging,
-then obtain a fresh independent PASS on the integrated result before installation. Stop for owner
-direction if any check fails, review is unavailable or another defect appears. Never repeat this route.
+A documentation-only grant stays narrower. It requires an explicit standing owner instruction
+and the first recorded engineering BLOCK. Apply the same correction steps and fresh independent PASS.
+Every finding must have a unique mechanical fix such as restoring an approved heading or link.
+Exclude code, tests, guard logic, permissions and changes to meaning. Never repeat this route
+or combine it with a second correction.
 
 ### Repeated failures
 

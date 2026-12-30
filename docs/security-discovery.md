@@ -6,7 +6,7 @@ the shared brief in `.agent-plus/SECURITY.md`.
 
 ## Review in the current chat
 
-Use the chat’s own subagents for planning and fresh final review. Follow the [shared brief](../bootstrap/base/.agent-plus/SECURITY.md) if the named role is unavailable. The CLI checks below are optional diagnostics. Neither local AI client is required for in-chat review.
+Use the chat’s own subagents for [required planning](../bootstrap/base/.agent-plus/SECURITY.md#before-the-first-edit) and a fresh final review. Follow the [shared brief](../bootstrap/base/.agent-plus/SECURITY.md) if the named role is unavailable. The CLI checks below are optional diagnostics. Neither local AI client is required for in-chat review.
 
 ## Check an installation
 

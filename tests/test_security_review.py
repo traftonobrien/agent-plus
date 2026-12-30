@@ -111,8 +111,8 @@ class SecurityGate(unittest.TestCase):
         (archive,) = self.archive.iterdir()
         return archive / json.loads((archive / "CURRENT").read_text())["review_id"]
 
-    def proposal(self, **fields):
-        report = json.loads(self.gate("prepare"))
+    def proposal(self, brief=None, **fields):
+        report = json.loads(self.gate("prepare", brief))
         report.update(
             maker="builder",
             reviewer=self.reviewer,
@@ -135,6 +135,102 @@ class SecurityGate(unittest.TestCase):
     def approve(self):
         self.gate("record", self.proposal())
         self.gate("check")
+
+    def static_edit(self, path="README.md"):
+        if path != "README.md":
+            self.commit(path, ".item { margin: 1px }")
+        self.git("update-ref", "refs/remotes/upstream/trunk", "HEAD")
+        self.commit(path, "Synthetic Guide" if path == "README.md" else ".item { margin: 2px }")
+        self.cfg["final_only_paths"] = [path]
+        self.adapter.write_text(json.dumps(self.cfg))
+        return dict(self.brief(), planner=None)
+
+    def test_final_only_requires_independent_current_approval(self):
+        brief = self.static_edit()
+        report = self.proposal(brief)
+        self.assertTrue(report["final_only_candidate"])
+        self.gate("check", ok=False)
+        for self.reviewer in ("builder", "REPAIR"):
+            self.gate("record", dict(report, reviewer=self.reviewer), ok=False)
+        self.reviewer = "other"
+        self.gate("record", dict(report, evidence=[]), ok=False)
+        self.gate("record", report)
+        self.gate("check")
+        self.operation = "incoming"
+        self.gate("check", ok=False)
+        self.operation = "push"
+        self.cfg["final_only_paths"] = []
+        self.adapter.write_text(json.dumps(self.cfg))
+        self.gate("check", ok=False)
+        self.gate("prepare", brief, ok=False)
+        self.gate("prepare", self.brief())
+
+    def test_isolated_style_pass_then_scope_growth(self):
+        brief = self.static_edit("card.module.css")
+        self.gate("record", self.proposal(brief))
+        self.gate("check")
+        self.commit("logic.py", "value = 1")
+        self.gate("check", ok=False)
+        self.gate("prepare", dict(self.brief(), planner=None), ok=False)
+        self.gate("prepare", self.brief())
+
+    def test_isolated_style_with_raised_risk_needs_planner(self):
+        brief = self.static_edit("card.module.css")
+        report = self.proposal(brief, risk="MODERATE")
+        report["evidence"].append({"case": "DENY", "result": "PASS", "detail": "Checked"})
+        self.gate("record", report, ok=False)
+        report.update(verdict="HOLD", findings=["Shared impact needs planning"])
+        self.gate("record", report, ok=False)
+        self.assertTrue((self.current() / "report.json").exists())
+        self.gate("check", ok=False)
+        self.gate("prepare", self.brief())
+
+    def test_final_only_refuses_transient_changes_and_higher_floor(self):
+        brief = self.static_edit()
+        self.cfg["rules"].append(["HIGH", "README", ["DENY"]])
+        self.adapter.write_text(json.dumps(self.cfg))
+        self.gate("prepare", brief, ok=False)
+        self.cfg["rules"].pop()
+        self.adapter.write_text(json.dumps(self.cfg))
+        self.commit("README.md", "two\nlines")
+        self.commit("README.md", "New heading")
+        self.gate("prepare", dict(self.brief(), planner=None), ok=False)
+        self.commit("other.md", "Another change")
+        self.gate("prepare", dict(self.brief(), planner=None), ok=False)
+
+    def test_planning_remains_default_and_cannot_skip_governance(self):
+        self.gate("prepare", dict(self.brief(), planner=None), ok=False)
+        self.cfg["final_only_paths"] = ["README.md"]
+        self.adapter.write_text(json.dumps(self.cfg))
+        self.gate("prepare", dict(self.brief(), planner=None), ok=False)  # creation
+        self.gate("prepare", self.static_edit("AGENTS.md"), ok=False)
+
+    def test_empty_commit_cannot_offset_merge_parents(self):
+        self.static_edit()
+        self.git("commit", "--allow-empty", "-qm", "Empty")
+        self.assertFalse(json.loads(self.gate("inspect"))["final_only_candidate"])
+        self.git("switch", "-qc", "side", "upstream/trunk")
+        self.commit("README.md", "Side")
+        self.git("switch", "-q", "feature/docs")
+        self.git("merge", "--no-commit", "-s", "ours", "side")
+        self.commit("README.md", "Resolved")
+        self.assertEqual(len(self.brief()["changes"]), 4)
+        self.gate("prepare", dict(self.brief(), planner=None), ok=False)
+        self.gate("prepare", self.brief())
+
+    def test_linear_replacements_keep_final_review(self):
+        self.static_edit()
+        self.commit("README.md", "Another heading")
+        report = self.proposal(dict(self.brief(), planner=None))
+        self.gate("record", report)
+        self.gate("check")
+
+    def test_final_only_rejects_mode_change(self):
+        self.static_edit()
+        self.git("update-index", "--chmod=+x", "README.md")
+        (self.repo / "README.md").chmod(0o755)
+        self.git("commit", "-qm", "Mode")
+        self.gate("prepare", dict(self.brief(), planner=None), ok=False)
 
     def test_missing_and_superseded_review(self):
         self.gate("check", ok=False)
